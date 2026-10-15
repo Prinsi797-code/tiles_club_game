@@ -1,0 +1,3 @@
+res://scenes/GameScreen.tscn
+res://scripts/IAPManager.gd
+res://scripts/ShopScreen.gd

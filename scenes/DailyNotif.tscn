@@ -1,0 +1,12 @@
+[gd_scene format=3 uid="uid://c32ib55uspekd"]
+
+[ext_resource type="Script" uid="uid://r8ihq4grfouy" path="res://scripts/DailyNotif.gd" id="1_ti8tx"]
+
+[node name="DailyNotif" type="Control" unique_id=250361155]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_ti8tx")

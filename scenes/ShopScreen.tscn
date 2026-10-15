@@ -1,0 +1,12 @@
+[gd_scene format=3 uid="uid://b4xf1mqw4upgi"]
+
+[ext_resource type="Script" uid="uid://dr85bwrr2atro" path="res://scripts/ShopScreen.gd" id="1"]
+
+[node name="ShopScreen" type="Control" unique_id=1597034431]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")

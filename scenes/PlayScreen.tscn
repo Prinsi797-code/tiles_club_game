@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://bwum8tmgowjjl"]
+
+[ext_resource type="Script" uid="uid://cmj70c1re700u" path="res://scripts/PlayScreen.gd" id="1_iani1"]
+
+[node name="PlayScreen" type="Control" unique_id=1953216643]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_iani1")

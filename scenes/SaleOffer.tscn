@@ -1,0 +1,12 @@
+[gd_scene format=3 uid="uid://c1m6ign8cawd5"]
+
+[ext_resource type="Script" uid="uid://bqh4epukihi10" path="res://scripts/SaleOffer.gd" id="1_kx2u3"]
+
+[node name="SaleOffer" type="Control" unique_id=205732560]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_kx2u3")

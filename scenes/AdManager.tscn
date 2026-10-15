@@ -1,0 +1,21 @@
+[gd_scene format=3 uid="uid://b0pyebnuv4qcc"]
+
+[ext_resource type="Script" uid="uid://chg4cqytb0rr6" path="res://scripts/AdManager.gd" id="1_b1crl"]
+[ext_resource type="Script" uid="uid://urb55wjo0xun" path="res://addons/AdmobPlugin/Admob.gd" id="1_ifjvf"]
+
+[node name="AdManager" type="Node" unique_id=943969143]
+script = ExtResource("1_b1crl")
+
+[node name="Admob" type="Node" parent="." unique_id=378850167]
+script = ExtResource("1_ifjvf")
+android_debug_application_id = "ca-app-pub-3940256099942544~3347511713"
+android_real_application_id = "ca-app-pub-3940256099942544~3347511713"
+ios_debug_application_id = "ca-app-pub-3940256099942544~1458002511"
+ios_real_application_id = "ca-app-pub-3940256099942544~1458002511"
+ios_real_banner_id = "ca-app-pub-3940256099942544/8388050270"
+ios_real_interstitial_id = "ca-app-pub-3940256099942544/4411468910"
+ios_real_rewarded_id = "ca-app-pub-3940256099942544/1712485313"
+ios_real_rewarded_interstitial_id = "ca-app-pub-3940256099942544/6978759866"
+ios_real_app_open_id = "ca-app-pub-3940256099942544/5575463023"
+ios_real_native_id = "ca-app-pub-3940256099942544/3986624511"
+metadata/_custom_type_script = "uid://urb55wjo0xun"

@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://cfikk1meo4r0v"]
+
+[ext_resource type="Script" uid="uid://cx37e508tadq" path="res://scripts/LoadingScreen.gd" id="1_jqyhx"]
+
+[node name="LoadingScreen" type="Control" unique_id=31616505]
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_jqyhx")

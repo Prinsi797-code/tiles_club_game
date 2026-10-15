@@ -1,0 +1,8 @@
+cat >> .gitignore <<'EOF'
+android/build/
+*.apk
+*.aab
+*.aar
+images.zip
+.DS_Store
+EOF

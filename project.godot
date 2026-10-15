@@ -1,0 +1,52 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[animation]
+
+compatibility/default_parent_skeleton_in_mesh_instance_3d=true
+
+[application]
+
+config/name="Tile Club"
+run/main_scene="uid://cfikk1meo4r0v"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+boot_splash/image="uid://dhs2llnd7vfu0"
+config/icon="uid://cqs3vhaylbe0a"
+
+[autoload]
+
+RemoteConfig="*uid://c6lgtbpg4qhhb"
+ApiClient="*res://scripts/ApiClient.gd"
+GameData="*res://scripts/GameData.gd"
+IAPManager="*res://scripts/IAPManager.gd"
+SoundManager="*res://scripts/SoundManager.gd"
+RemoteAssets="*res://scripts/RemoteAssets.gd"
+AdManager="*uid://b0pyebnuv4qcc"
+CloudSync="*uid://c0d5d0t4nujuu"
+DailyNotif="*uid://r8ihq4grfouy"
+Analytics="*uid://bj0741a36h2r6"
+
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=1280
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=6
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/AdmobPlugin/plugin.cfg", "res://addons/GodotApplePluginsARKit/GodotGoogleSignIn/plugin.cfg", "res://addons/NotificationSchedulerPlugin/plugin.cfg")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.55, 0.35, 0.85, 1)
