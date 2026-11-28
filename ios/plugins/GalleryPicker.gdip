@@ -1,0 +1,12 @@
+[config]
+name="GalleryPicker"
+binary="GalleryPicker.xcframework"
+initialization="gallery_picker_init"
+deinitialization="gallery_picker_deinit"
+
+[dependencies]
+linked=[]
+embedded=[]
+system=["PhotosUI.framework"]
+
+[plist]

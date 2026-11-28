@@ -17,8 +17,8 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 config/name="Tile Club"
 run/main_scene="uid://cfikk1meo4r0v"
 config/features=PackedStringArray("4.7", "GL Compatibility")
-boot_splash/image="uid://dhs2llnd7vfu0"
-config/icon="uid://cqs3vhaylbe0a"
+boot_splash/show_image=false
+config/icon="uid://djdl5lc52w0bw"
 
 [autoload]
 
@@ -32,6 +32,7 @@ AdManager="*uid://b0pyebnuv4qcc"
 CloudSync="*uid://c0d5d0t4nujuu"
 DailyNotif="*uid://r8ihq4grfouy"
 Analytics="*uid://bj0741a36h2r6"
+Transition="*uid://bwp3acot2wmot"
 
 [display]
 
@@ -43,7 +44,7 @@ window/handheld/orientation=6
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/AdmobPlugin/plugin.cfg", "res://addons/GodotApplePluginsARKit/GodotGoogleSignIn/plugin.cfg", "res://addons/NotificationSchedulerPlugin/plugin.cfg")
+enabled=PackedStringArray("res://addons/AdmobPlugin/plugin.cfg", "res://addons/GodotGooglePlayBilling/plugin.cfg", "res://addons/NotificationSchedulerPlugin/plugin.cfg", "res://addons/godotx_firebase/plugin.cfg")
 
 [rendering]
 

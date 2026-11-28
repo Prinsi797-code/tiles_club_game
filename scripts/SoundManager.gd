@@ -6,16 +6,16 @@ extends Node
 
 var bg_player: AudioStreamPlayer
 var success_player: AudioStreamPlayer
-var block_player: AudioStreamPlayer
 var voice_player: AudioStreamPlayer
+var tap_player: AudioStreamPlayer
 
 # Paths to the actual sound files. Godot's audio players can't play .mp4
 # directly, so these should point at the converted .ogg versions placed
 # under res://sounds/. If a file is missing, the matching sound is
 # silently skipped instead of crashing the game.
 const BG_MUSIC_PATH := "res://sounds/background.mp3"
-const SUCCESS_SOUND_PATH := "res://sounds/success.mp3"
-const BLOCK_SOUND_PATH := "res://sounds/block.mp3"
+const SUCCESS_SOUND_PATH := "res://sounds/success.wav"
+const TAP_SOUND_PATH := "res://sounds/tap.wav"
 
 # Fast-match praise voice lines. Not preloaded at boot like the sounds
 # above because these get added later - loaded on demand in
@@ -27,7 +27,6 @@ const PRAISE_VOICE_PATHS := {
 	"congratulation": "res://images/voices/congratulation.mp3",
 }
 
-
 func _ready():
 	bg_player = AudioStreamPlayer.new()
 	bg_player.bus = "Master"
@@ -37,20 +36,21 @@ func _ready():
 	success_player.bus = "Master"
 	add_child(success_player)
 
-	block_player = AudioStreamPlayer.new()
-	block_player.bus = "Master"
-	add_child(block_player)
-
 	voice_player = AudioStreamPlayer.new()
 	voice_player.bus = "Master"
 	add_child(voice_player)
+	
+	tap_player = AudioStreamPlayer.new()
+	tap_player.bus = "Master"
+	add_child(tap_player)
+	_load_stream(tap_player, TAP_SOUND_PATH, false)
 
 	_load_stream(bg_player, BG_MUSIC_PATH, true)
 	_load_stream(success_player, SUCCESS_SOUND_PATH, false)
-	_load_stream(block_player, BLOCK_SOUND_PATH, false)
+	
+	get_tree().node_added.connect(_on_node_added)
 
 	play_background()
-
 
 func _load_stream(player: AudioStreamPlayer, path: String, loop: bool):
 	if not ResourceLoader.exists(path):
@@ -68,7 +68,18 @@ func _load_stream(player: AudioStreamPlayer, path: String, loop: bool):
 			stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	player.stream = stream
 
+func _on_node_added(node: Node):
+	if node is BaseButton and not node.button_down.is_connected(play_tap):
+		node.button_down.connect(play_tap)
 
+
+func play_tap():
+	if not GameData.sfx_on:
+		return
+	if tap_player and tap_player.stream:
+		tap_player.stop()
+		tap_player.play()
+		
 func play_background():
 	if not GameData.music_on:
 		return
@@ -117,7 +128,7 @@ func set_sfx_enabled(enabled: bool):
 
 
 func stop_effects():
-	for p in [success_player, block_player, voice_player]:
+	for p in [success_player, voice_player, tap_player]:
 		if p:
 			p.stop()
 
@@ -154,9 +165,6 @@ func stop_success():
 func play_block():
 	if not GameData.sfx_on:
 		return
-	if block_player and block_player.stream:
-		block_player.stop()
-		block_player.play()
 
 
 # tier is one of PRAISE_VOICE_PATHS's keys: "great" / "amazing" /

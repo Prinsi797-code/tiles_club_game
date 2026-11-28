@@ -30,14 +30,17 @@ var selected_chapter_idx: int = 0
 var hint_count: int = 5     # "magic" powerup - 5 free on a fresh install
 var shuffle_count: int = 3  # 3 free on a fresh install
 var undo_count: int = 5     # "back" powerup - 5 free on a fresh install
-
+var blast_mode: bool = false
+# Shop se back karne par kahan jana hai ("" = MainMenu). Sirf runtime, save nahi hota.
+var shop_return_scene: String = ""
+var shop_return_daily_date: String = ""   # agar Daily Challenge se shop gaye the
 # ---- Random gift popup (hint / shuffle / back) ----
 # Every 2-3 cleared levels (and, separately, every 2-3 cleared daily
 # challenges) a "YOU GOT A GIFT!" popup shows with COLLECT. The counters
 # below are saved so closing the app doesn't reset the streak.
 const LEVEL_CLEAR_COINS := 2          # coins paid ONCE when a level is cleared
-const REWARD_EVERY_MIN := 2
-const REWARD_EVERY_MAX := 3
+const REWARD_EVERY_MIN := 20
+const REWARD_EVERY_MAX := 20
 const REWARD_AMOUNT_MIN := 1
 const REWARD_AMOUNT_MAX := 2
 const REWARD_ON_REPLAY := false       # false = replaying an old level pays nothing
@@ -75,13 +78,8 @@ var vibration_on: bool = true
 # Theme popup (Background tab). (Name kept from when this came from
 # GET /api/backgrounds so nothing else has to change.)
 var api_backgrounds: Array = []
-# -1 = player hasn't picked one yet -> falls back to the first entry
-# from the API (i.e. "some default" is always applied automatically).
 var selected_background_id: int = -1
 
-
-# Lists res://images/backgrounds/bg1.*, bg2.*, ... (same files the
-# chapter cards use) as the selectable backgrounds.
 func _build_local_backgrounds():
 	var list := []
 	for i in range(1, _get_background_count() + 1):
@@ -91,7 +89,6 @@ func _build_local_backgrounds():
 				list.append({"id": i, "name": "Background %d" % i, "image": path})
 				break
 	api_backgrounds = list
-
 
 func apply_backgrounds_payload(data: Dictionary):
 	var items = data.get("data", [])
@@ -400,32 +397,24 @@ func grant_powerup_reward(reward: Dictionary) -> void:
 # Art lives at res://images/crown/<id>.png.
 # Edit this table to retune the milestones - nothing else needs changing.
 const CROWNS := [
-	{"id": "tulips",    "name": "Tulips",    "level": 4},
-	{"id": "jasmine",   "name": "Jasmine",   "level": 8},
-	{"id": "dahlia",    "name": "Dahlia",    "level": 12},
-	{"id": "lotus",     "name": "Lotus",     "level": 20},
-	{"id": "chamomile", "name": "Chamomile", "level": 40},
-	{"id": "orchids",   "name": "Orchids",   "level": 80},
-	{"id": "petunias",  "name": "Petunias",  "level": 160},
-	{"id": "peonies",   "name": "Peonies",   "level": 240},
+	{"id": "tulips",    "name": "Tulips",    "level": 10},
+	{"id": "jasmine",   "name": "Jasmine",   "level": 30},
+	{"id": "dahlia",    "name": "Dahlia",    "level": 60},
+	{"id": "lotus",     "name": "Lotus",     "level": 100},
+	{"id": "chamomile", "name": "Chamomile", "level": 150},
+	{"id": "orchids",   "name": "Orchids",   "level": 220},
+	{"id": "petunias",  "name": "Petunias",  "level": 300},
+	{"id": "peonies",   "name": "Peonies",   "level": 400},
 ]
-
 
 func crown_image_path(crown_id: String) -> String:
 	return "res://images/crown/%s.png" % crown_id
 
-
-# How many levels this player has actually finished - server's count
-# wins once we've synced, local progress otherwise.
 func get_levels_completed() -> int:
-	# max() of both, never just the server's copy: a level cleared a
-	# second ago is already reflected in max_level but won't be in
-	# server_levels_completed until the next sync lands, and a crown
-	# must unlock the instant its milestone is passed - not a network
-	# round-trip later.
+	
 	var local_done = max(0, max_level - 1)
 	if not ApiClient.API_ENABLED:
-		return local_done   # local mode: never trust an old server copy in the save
+		return local_done 
 	return max(local_done, server_levels_completed)
 
 
@@ -711,6 +700,253 @@ func sync_stats_to_server():
 # ---------------------------------------------------------------
 var selected_tileset: String = "default"
 
+
+# ---------------------------------------------------------------
+# Custom tileset (user ki gallery photos + custom/tile.png)
+# ---------------------------------------------------------------
+const CUSTOM_TILE_BASE := "res://images/tiles/tilesets/custom/base.png"
+const CUSTOM_LAYER := "res://images/tiles/tilesets/custom/layer.png"
+const CUSTOM_DIR := "user://custom_tiles/"
+const CUSTOM_MIN := 9
+const CUSTOM_MAX := 10
+const CUSTOM_OUT_W := 800
+# Layer base ke andar kitni upar baithe: 0 = bilkul upar, 0.5 = center. Kam = neeche zyada green dikhega.
+const CUSTOM_LAYER_Y_FRAC := 0.3
+# Photo tile ke andar kahan baithegi (tile ki width/height ka fraction).
+# Rect2(x, y, w, h). Photo idhar-udhar lage to bas ye numbers badlo.
+const CUSTOM_PHOTO_RECT := Rect2(0.11, 0.04, 0.78, 0.85)
+const CUSTOM_PHOTO_CORNER := 0.12   # photo ke corner ki roundness (photo height ka fraction)
+
+const CUSTOM_GLASS := true          # false = glass effect band
+const CUSTOM_GLASS_SHEEN := 0.20    # diagonal chamak ki taqat (0 - 0.4)
+const CUSTOM_GLASS_TOP := 0.12      # upar ke gloss ki taqat
+const CUSTOM_GLASS_SHADOW := 0.30   # andar ke edge ka shadow
+const CUSTOM_GLASS_EDGE := 0.40     # patli white glass line
+const CUSTOM_PHOTO_BLEED := 0.03   # photo frame ke neeche kitni dabegi (window width ka fraction)
+
+var custom_tile_paths: Array = []   # user://custom_tiles/tile_1.png ...
+var _tile_tex_cache: Dictionary = {}
+
+
+# res:// ya user:// dono ke liye "file hai ya nahi"
+func tile_source_exists(path: String) -> bool:
+	if path == "":
+		return false
+	if path.begins_with("user://"):
+		return FileAccess.file_exists(path)
+	return ResourceLoader.exists(path)
+
+
+# res:// ya user:// dono ke liye texture load (user:// ka cache rakhta hai)
+func load_tile_texture(path: String) -> Texture2D:
+	if not path.begins_with("user://"):
+		return load(path)
+	if _tile_tex_cache.has(path):
+		return _tile_tex_cache[path]
+	var img := Image.load_from_file(path)
+	if img == null or img.is_empty():
+		return null
+	var tex := ImageTexture.create_from_image(img)
+	_tile_tex_cache[path] = tex
+	return tex
+
+
+func _load_user_image(path: String) -> Image:
+	var bytes := FileAccess.get_file_as_bytes(path)   # content:// URI par bhi chalta hai
+	if bytes.size() < 12:
+		return null
+	var img := Image.new()
+	var err := ERR_FILE_UNRECOGNIZED
+	if bytes[0] == 0x89 and bytes[1] == 0x50:
+		err = img.load_png_from_buffer(bytes)
+	elif bytes[0] == 0xFF and bytes[1] == 0xD8:
+		err = img.load_jpg_from_buffer(bytes)
+	elif bytes[0] == 0x52 and bytes[1] == 0x49 and bytes[8] == 0x57:
+		err = img.load_webp_from_buffer(bytes)
+	else:
+		err = img.load_jpg_from_buffer(bytes)
+		if err != OK:
+			err = img.load_png_from_buffer(bytes)
+		if err != OK:
+			err = img.load_webp_from_buffer(bytes)
+	if err != OK or img.is_empty():
+		return null
+	return img
+
+# Tile ka asli dikhne wala hissa (transparent padding / soft shadow chhodkar).
+func _opaque_rect(img: Image) -> Rect2i:
+	var w := img.get_width()
+	var h := img.get_height()
+	var minx := w
+	var miny := h
+	var maxx := -1
+	var maxy := -1
+	for y in range(h):
+		for x in range(w):
+			if img.get_pixel(x, y).a > 0.8:
+				minx = mini(minx, x)
+				maxx = maxi(maxx, x)
+				miny = mini(miny, y)
+				maxy = maxi(maxy, y)
+	if maxx < 0:
+		return Rect2i(0, 0, w, h)
+	return Rect2i(minx, miny, maxx - minx + 1, maxy - miny + 1)
+	
+	
+# layer.png ka khali window (jahan photo dikhegi): center se char taraf scan karke.
+func _hole_rect(img: Image) -> Rect2i:
+	var w := img.get_width()
+	var h := img.get_height()
+	var cx := w / 2
+	var cy := h / 2
+	var l := cx
+	while l > 0 and img.get_pixel(l, cy).a < 0.6:
+		l -= 1
+	var r := cx
+	while r < w - 1 and img.get_pixel(r, cy).a < 0.6:
+		r += 1
+	var t := cy
+	while t > 0 and img.get_pixel(cx, t).a < 0.6:
+		t -= 1
+	var b := cy
+	while b < h - 1 and img.get_pixel(cx, b).a < 0.6:
+		b += 1
+	return Rect2i(l + 1, t + 1, r - l - 1, b - t - 1)
+	
+func _round_image_corners(img: Image, radius: float) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var r := int(ceil(radius))
+	for cy in [0, h - r]:
+		for cx in [0, w - r]:
+			for y in range(r):
+				for x in range(r):
+					var px: int = cx + x
+					var py: int = cy + y
+					# corner circle ka center
+					var ccx: float = (radius if cx == 0 else w - radius)
+					var ccy: float = (radius if cy == 0 else h - radius)
+					var inside_corner_zone: bool = (px < radius or px > w - radius) and (py < radius or py > h - radius)
+					if not inside_corner_zone:
+						continue
+					var d := Vector2(px + 0.5, py + 0.5).distance_to(Vector2(ccx, ccy))
+					var a := clampf(radius - d + 0.5, 0.0, 1.0)
+					if a < 1.0:
+						var c := img.get_pixel(px, py)
+						c.a *= a
+						img.set_pixel(px, py, c)
+
+
+# Gallery se aayi photos -> tile.png ke upar compose -> user:// me save.
+# Return: kitni tiles ban gayi. (CUSTOM_MIN se kam ho to purani custom tiles waisi hi rehti hain.)
+func build_custom_tileset(paths: PackedStringArray) -> int:
+	var base_tex := load(CUSTOM_TILE_BASE) as Texture2D
+	if base_tex == null:
+		push_warning("custom tile base missing: " + CUSTOM_TILE_BASE)
+		return 0
+	var base: Image = base_tex.get_image()
+	if base.is_compressed():
+		base.decompress()
+	base.convert(Image.FORMAT_RGBA8)
+
+	var out_w := CUSTOM_OUT_W
+	var scale_k := float(out_w) / float(base.get_width())
+	var out_h := int(round(float(base.get_height()) * scale_k))
+	base.resize(out_w, out_h, Image.INTERPOLATE_LANCZOS)
+
+	# layer.png: apne asli size (base jaisi scale) me, stretch nahi
+	var layer: Image = null
+	var layer_pos := Vector2i.ZERO
+	var layer_tex := load(CUSTOM_LAYER) as Texture2D
+	if layer_tex != null:
+		layer = layer_tex.get_image()
+		if layer.is_compressed():
+			layer.decompress()
+		layer.convert(Image.FORMAT_RGBA8)
+		var lw := int(round(layer.get_width() * scale_k))
+		var lh := int(round(layer.get_height() * scale_k))
+		layer.resize(lw, lh, Image.INTERPOLATE_LANCZOS)
+		layer_pos = Vector2i(
+			int(round((out_w - lw) / 2.0)),
+			int(round((out_h - lh) * CUSTOM_LAYER_Y_FRAC)))
+	else:
+		push_warning("custom layer missing: " + CUSTOM_LAYER)
+
+	var vis := _opaque_rect(base)
+
+	# photo ki jagah = layer ka window (base ke coordinates me) + thoda bleed
+	var hole := Rect2i(0, 0, 0, 0)
+	if layer != null:
+		hole = _hole_rect(layer)
+		hole.position += layer_pos
+	if hole.size.x < 20 or hole.size.y < 20:
+		hole = Rect2i(
+			vis.position.x + int(vis.size.x * 0.10), vis.position.y + int(vis.size.y * 0.08),
+			int(vis.size.x * 0.80), int(vis.size.y * 0.80))
+		push_warning("layer hole not found, using fallback rect")
+	var bleed := int(hole.size.x * CUSTOM_PHOTO_BLEED)
+	var prect := hole.grow(bleed)
+	var rw := prect.size.x
+	var rh := prect.size.y
+	var rx := prect.position.x
+	var ry := prect.position.y
+	var dst_ar := float(rw) / float(rh)
+
+	var results: Array = []
+	for p in paths:
+		if results.size() >= CUSTOM_MAX:
+			break
+		var photo := _load_user_image(p)
+		if photo == null:
+			continue
+		photo.convert(Image.FORMAT_RGBA8)
+		var sw := photo.get_width()
+		var sh := photo.get_height()
+		var cw := sw
+		var ch := sh
+		if float(sw) / float(sh) > dst_ar:
+			cw = int(sh * dst_ar)
+		else:
+			ch = int(sw / dst_ar)
+		var crop := photo.get_region(Rect2i((sw - cw) / 2, (sh - ch) / 2, cw, ch))
+		crop.resize(rw, rh, Image.INTERPOLATE_LANCZOS)
+
+		# 1) base  2) photo  3) layer (frame)
+		var tile_img: Image = base.duplicate()
+		tile_img.blend_rect(crop, Rect2i(0, 0, rw, rh), Vector2i(rx, ry))
+		if layer != null:
+			tile_img.blend_rect(layer, Rect2i(0, 0, layer.get_width(), layer.get_height()), layer_pos)
+
+		# base ke shape ke bahar kuch nahi dikhega
+		for y in range(out_h):
+			for x in range(out_w):
+				var ba := base.get_pixel(x, y).a
+				if ba < 1.0:
+					var c := tile_img.get_pixel(x, y)
+					c.a = minf(c.a, ba)
+					tile_img.set_pixel(x, y, c)
+		results.append(tile_img.get_region(vis))
+
+	if results.size() < CUSTOM_MIN:
+		return results.size()
+
+	DirAccess.make_dir_recursive_absolute(CUSTOM_DIR)
+	var d := DirAccess.open(CUSTOM_DIR)
+	if d:
+		for f in d.get_files():
+			d.remove(f)
+	var saved: Array = []
+	for i in range(results.size()):
+		var path := CUSTOM_DIR + "tile_%d.png" % (i + 1)
+		if (results[i] as Image).save_png(path) == OK:
+			saved.append(path)
+	_tile_tex_cache.clear()
+	if saved.size() < CUSTOM_MIN:
+		return saved.size()
+	custom_tile_paths = saved
+	save_game()
+	return saved.size()
+	
 const DEFAULT_TILE_IMAGES := [
 	"res://images/tiles/tilesets/main/tile1.png",
 	"res://images/tiles/tilesets/main/tile2.png",
@@ -731,6 +967,7 @@ var TILESETS := [
 	{"id": "mahjong", "name": "MAHJONG TILESET", "price": 0},
 	{"id": "candy", "name": "CANDY TILESET", "price": 0},
 	{"id": "fruit", "name": "FRUIT TILESET", "price": 0},
+	{"id": "custom", "name": "CUSTOM TILESET", "price": 0},
 ]
 
 const TILESET_TILE_BG := {
@@ -746,16 +983,12 @@ const TILESET_GAME_BG := {
 	"fruit": "res://images/backgrounds/fruitbg.png",
 }
 
-
-# Background of the tileset actually in use (an unfinished tileset plays
-# with the default art, so it also gets the default background).
 func get_game_background_path() -> String:
 	var id = selected_tileset if is_tileset_ready(selected_tileset) else "default"
 	return TILESET_GAME_BG.get(id, TILESET_GAME_BG["default"])
 
 func get_tileset_tile_bg(tileset_id: String) -> Color:
 	return TILESET_TILE_BG.get(tileset_id, Color(1, 1, 1))
-
 
 # ---------------------------------------------------------------
 # Tilesets from the API (GET /api/tiles)
@@ -836,9 +1069,66 @@ func get_active_tile_image_urls() -> Array:
 		return []
 	return api_tileset_urls.get(selected_tileset, [])
 
+
+# ---------------------------------------------------------------
+# Special tiles (sp1.png, sp2.png, ...)   <<< NEW
+# ---------------------------------------------------------------
+# Har 5 level complete hone par ek aur normal tile type ki image sp image se
+# replace ho jati hai. Tile type same rehta hai, sirf image badalti hai,
+# isliye 3-match logic aur level solvability nahi tootte.
+#   Level  1-5  -> 0 special
+#   Level  6-10 -> sp1
+#   Level 11-15 -> sp1 + sp2   ... aur aage isi tarah
+const SPECIAL_EVERY_LEVELS := 5
+const SPECIAL_TILE_DIR := "res://images/tiles/tilesets/main/"   # sp1.png, sp2.png yahan rakho (apna folder likh sakte ho)
+const SPECIAL_ONLY_DEFAULT_TILESET := false   # true = sirf ORIGINAL tileset par special tiles aayengi
+const SPECIAL_MAX_TYPES := 9                  # kam se kam 1 normal type hamesha bachi rahe
+
+var _special_paths_cache: Array = []
+var _special_paths_ready := false
+const SPECIAL_LOOP := true 
+
+func get_special_tile_paths() -> Array:
+	if _special_paths_ready:
+		return _special_paths_cache
+	var out := []
+	var i := 1
+	while i <= 10 and ResourceLoader.exists(SPECIAL_TILE_DIR + "sp%d.png" % i):
+		out.append(SPECIAL_TILE_DIR + "sp%d.png" % i)
+		i += 1
+	_special_paths_cache = out
+	_special_paths_ready = true
+	return out
+
+
+# Level `lvl` khelte waqt kitni special types active hain.
+func get_special_index(lvl: int) -> int:
+	if SPECIAL_ONLY_DEFAULT_TILESET and selected_tileset != "default":
+		return -1
+	var paths = get_special_tile_paths()
+	if paths.is_empty():
+		return -1
+	var stage = maxi(0, lvl - 1) / SPECIAL_EVERY_LEVELS   # 0 = level 1-5, 1 = level 6-10 ...
+	if stage < 1:
+		return -1
+	var idx = stage - 1
+	if idx >= paths.size():
+		if not SPECIAL_LOOP:
+			return -1
+		idx = idx % paths.size()
+	return idx
+
+
 func get_tileset_preview_sources(tileset_id: String, count: int = 5) -> Array:
 	if tileset_id == "default":
 		return DEFAULT_TILE_IMAGES.slice(0, count)
+	if tileset_id == "custom":
+		if is_tileset_ready("custom"):
+			return custom_tile_paths.slice(0, count)
+		var ph := []
+		for i in range(count):
+			ph.append(CUSTOM_TILE_BASE)   # abhi photos nahi: plain white tile dikhao
+		return ph
 	var urls: Array = api_tileset_urls.get(tileset_id, [])
 	if urls.size() >= count:
 		return urls.slice(0, count)
@@ -846,13 +1136,14 @@ func get_tileset_preview_sources(tileset_id: String, count: int = 5) -> Array:
 		return get_tileset_image_paths(tileset_id).slice(0, count)
 	return DEFAULT_TILE_IMAGES.slice(0, count)
 
-
 func _tileset_folder(tileset_id: String) -> String:
 	return "res://images/tiles/tilesets/%s" % tileset_id
 
 func get_tileset_image_paths(tileset_id: String) -> Array:
 	if tileset_id == "default" or tileset_id == "":
 		return DEFAULT_TILE_IMAGES.duplicate()
+	if tileset_id == "custom":
+		return custom_tile_paths.duplicate()
 	var folder = _tileset_folder(tileset_id)
 	var paths = []
 	for i in range(1, DEFAULT_TILE_IMAGES.size() + 1):
@@ -861,6 +1152,13 @@ func get_tileset_image_paths(tileset_id: String) -> Array:
 
 func is_tileset_ready(tileset_id: String) -> bool:
 	if tileset_id == "default":
+		return true
+	if tileset_id == "custom":
+		if custom_tile_paths.size() < CUSTOM_MIN:
+			return false
+		for p in custom_tile_paths:
+			if not FileAccess.file_exists(str(p)):
+				return false
 		return true
 	if api_tileset_urls.get(tileset_id, []).size() >= DEFAULT_TILE_IMAGES.size():
 		return true
@@ -1234,7 +1532,13 @@ func _load_game():
 	music_on = bool(parsed.get("music_on", true))
 	sfx_on = bool(parsed.get("sfx_on", true))
 	vibration_on = bool(parsed.get("vibration_on", true))
+	blast_mode = bool(parsed.get("blast_mode", false))
 	selected_tileset = str(parsed.get("selected_tileset", "default"))
+	var saved_custom = parsed.get("custom_tile_paths", [])
+	custom_tile_paths = []
+	if typeof(saved_custom) == TYPE_ARRAY:
+		for p in saved_custom:
+			custom_tile_paths.append(str(p))
 	selected_background_id = int(parsed.get("selected_background_id", -1))
 
 	user_id = int(parsed.get("user_id", -1))
@@ -1283,6 +1587,7 @@ func save_game():
 		"coins": coins,
 		"wisdom": wisdom,
 		"hint_count": hint_count,
+		"blast_mode": blast_mode,
 		"shuffle_count": shuffle_count,
 		"undo_count": undo_count,
 		"reward_counts": reward_counts,
@@ -1292,6 +1597,7 @@ func save_game():
 		"sfx_on": sfx_on,
 		"vibration_on": vibration_on,
 		"selected_tileset": selected_tileset,
+		"custom_tile_paths": custom_tile_paths,
 		"selected_background_id": selected_background_id,
 		"user_id": user_id,
 		"auth_token": auth_token,
@@ -1481,7 +1787,6 @@ func apply_cloud_snapshot(snap: Dictionary):
 	if cloud != null:
 		cloud.applying_snapshot = false
 
-
 # Logout / account deleted: stop syncing but KEEP the progress on this device.
 func clear_account():
 	account_provider = ""
@@ -1490,7 +1795,7 @@ func clear_account():
 	cloud_revision = -1
 	pending_cloud_sync = false
 	save_game()
-
+	
 # ---------------------------------------------------------------
 # Leaderboard (local fallback)
 # ---------------------------------------------------------------
@@ -1512,25 +1817,6 @@ func build_local_leaderboard(type: String, _scope: String) -> Dictionary:
 		"my_rank": {"rank": 1, "nickname": nickname, "points": pts},
 		"_source": "local",
 	}
-
-
+	
 func goto_scene(path: String):
-	var tree = Engine.get_main_loop()
-	var overlay = ColorRect.new()
-	overlay.color = Color(0, 0, 0, 0)
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	overlay.z_index = 4096
-	tree.root.add_child(overlay)
-
-	var t = overlay.create_tween()
-	t.tween_property(overlay, "color:a", 1.0, 0.25)
-	await t.finished
-
-	tree.change_scene_to_file(path)
-	await tree.process_frame
-
-	var t2 = overlay.create_tween()
-	t2.tween_property(overlay, "color:a", 0.0, 0.25)
-	await t2.finished
-	overlay.queue_free()
+	Transition.go(path)

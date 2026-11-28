@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "947120953050",
+    "project_id": "tile-club-kivoxa-game",
+    "storage_bucket": "tile-club-kivoxa-game.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:947120953050:android:a796f2dfe2bb3e407437e3",
+        "android_client_info": {
+          "package_name": "com.tileclub.tiletrip.tilepark.tileclear.taptiles.match.puzzle"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAKiatmBbWI-DWGuF_2K-9Dfwun4872NGQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -155,8 +155,7 @@ func _icon_aspect() -> float:
 
 
 func _has_icon_source() -> bool:
-	return icon_url != "" or (icon_path != "" and ResourceLoader.exists(icon_path))
-
+	return icon_url != "" or GameData.tile_source_exists(icon_path)
 
 func _refresh_face_style():
 	# A full custom tile image (e.g. the Mahjong tileset, where the
@@ -237,12 +236,6 @@ func _refresh_icon_visual():
 		label.visible = false
 
 	if icon_url != "":
-		# Remote tileset art (Theme popup selection). Show a cached
-		# copy instantly if we have one; otherwise keep the tile's
-		# plain face showing (icon_texture stays without a texture,
-		# which just renders nothing extra) until the download lands -
-		# fine because _refresh_face_style already gave the tile a
-		# transparent face for icon_url tiles, matching the final look.
 		var cached = RemoteAssets.get_cached_texture(icon_url)
 		if cached:
 			icon_texture.texture = cached
@@ -255,9 +248,8 @@ func _refresh_icon_visual():
 					set_tile_size(size.x)
 			)
 	else:
-		icon_texture.texture = load(icon_path)
+		icon_texture.texture = GameData.load_tile_texture(icon_path)
 		set_tile_size(size.x)
-
 
 # A tileset icon can be either a small centered glyph on a plain card
 # (e.g. the fruit tileset) or a full ready-made tile graphic that

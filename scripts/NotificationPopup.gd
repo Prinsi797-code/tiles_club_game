@@ -1,6 +1,8 @@
 class_name NotificationPopup
 extends Control
 
+signal closed
+
 const BG_COLOR := Color("FBEBD1")
 const BELL_IMAGE := "res://images/backgrounds/notification1.png"
 const BELL_SIZE := 150.0
@@ -43,18 +45,21 @@ static func show_if_due(parent: Node) -> void:
 		push_warning("NotificationPopup: DailyNotif autoload add nahi hai")
 		return
 	if dn.is_allowed() or dn.has_asked():
-		return                                           # allow kar diya
+		return
 	if dn.last_shown() == Time.get_date_string_from_system():
-		return                                              # aaj dikha chuke
+		return
 	dn.mark_shown_today()
 	await parent.get_tree().create_timer(1.0).timeout
-	if is_instance_valid(parent):
-		open(parent, Callable())
+	if not is_instance_valid(parent):
+		return
+	var p = open(parent, Callable())
+	await p.closed
 
-static func open(parent: Node, on_done: Callable = Callable()) -> void:
+static func open(parent: Node, on_done: Callable = Callable()) -> NotificationPopup:
 	var p = NotificationPopup.new()
 	p._on_done = on_done
 	parent.add_child(p)
+	return p
 
 static func _font(path: String) -> Font:
 	if ResourceLoader.exists(path):
@@ -214,6 +219,8 @@ func _ready():
 func _on_allow():
 	if _closing:
 		return
+	# dialog ke dauran aane wale PAUSE/RESUME ko background na maane
+	AdManager.suppress_appopen(120.0)
 	var dn = get_node_or_null("/root/DailyNotif")
 	if dn:
 		dn.request_permission()
@@ -231,4 +238,5 @@ func _finish():
 	await t.finished
 	if _on_done.is_valid():
 		_on_done.call()
+	closed.emit()
 	queue_free()

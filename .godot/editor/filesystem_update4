@@ -1,3 +1,7 @@
-res://scenes/GameScreen.tscn
-res://scripts/IAPManager.gd
-res://scripts/ShopScreen.gd
+res://scenes/MainMenu.tscn
+res://scripts/GameScreen.gd
+res://export_presets.cfg
+res://scripts/MainMenu.gd
+res://scripts/AdManager.gd
+res://scripts/RemoteConfig.gd
+res://scripts/SettingsPopup.gd

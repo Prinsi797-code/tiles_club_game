@@ -3,9 +3,9 @@ res://scenes/ChapterLevelsScreen.tscn::40dea7153d2d6244b66365087c5a1768::1790839
 res://scenes/ChaptersScreen.tscn::29e6e583d5068529ab896b14d59c8920::1790856504::res://.godot/exported/133200997/export-5094f61b703e886b11d84c9bc7abfadd-ChaptersScreen.scn
 res://scenes/DailyChallengeCalendarScreen.tscn::ddfe97e8c2838ed2a5c0db120b5356c8::1790844684::res://.godot/exported/133200997/export-9cd45985f8a240a43e394150a3383bbd-DailyChallengeCalendarScreen.scn
 res://scenes/EditTilesetScreen.tscn::eae76e20350f5fee5b34b78741ca1e41::1789964204::res://.godot/exported/133200997/export-3d4ea853562c9679aaeb1e9d633f8784-EditTilesetScreen.scn
-res://scenes/GameScreen.tscn::140a7d7f30c8604f032a91316645f332::1791979972::res://.godot/exported/133200997/export-ae2af7a7f15d689212f1e2774606c4ae-GameScreen.scn
+res://scenes/GameScreen.tscn::140a7d7f30c8604f032a91316645f332::1792909994::res://.godot/exported/133200997/export-ae2af7a7f15d689212f1e2774606c4ae-GameScreen.scn
 res://scenes/LeaderboardScreen.tscn::b59c141ab44cd580a31653c21ba95424::1789964204::res://.godot/exported/133200997/export-e8b1bca29fa417e70bbfe2b126fb7f15-LeaderboardScreen.scn
-res://scenes/MainMenu.tscn::ecb47876026e5957c5034e0674ddb255::1791026225::res://.godot/exported/133200997/export-23c8b2a48d59a0cd018bd8ad5ce7794c-MainMenu.scn
+res://scenes/MainMenu.tscn::ecb47876026e5957c5034e0674ddb255::1795676682::res://.godot/exported/133200997/export-23c8b2a48d59a0cd018bd8ad5ce7794c-MainMenu.scn
 res://scenes/ProfileScreen.tscn::9941a51a7106b36b8e5fb7958ef11f8d::1791453343::res://.godot/exported/133200997/export-94b01d127494bd35cc34932549fb870e-ProfileScreen.scn
 res://scenes/SettingsScreen.tscn::8313eac6908ccefbb22348474cd86ba8::1789964204::res://.godot/exported/133200997/export-3dfc2681a4ae93e7c3192abf40178b81-SettingsScreen.scn
 res://scenes/ShopScreen.tscn::b58ffffa883d56ffcbe48464560f9372::1791348867::res://.godot/exported/133200997/export-f62689bd90e412d5e18e4e564408a2f8-ShopScreen.scn

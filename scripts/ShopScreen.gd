@@ -37,6 +37,44 @@ const BUNDLE_IMGS := {
 	"brilliance_bundle_pack": "res://images/shop/brilliancebundle.png",
 	"ultimate_bundle_pack": "res://images/shop/ultimatebundle.png",
 }
+var _leaving := false
+var ad_reserve := 0.0   # banner ke liye neeche chhodi gayi jagah
+
+const SP_HEADER := "res://images/purchase/header.png"
+const SP_COIN := "res://images/purchase/coin.png"
+const SP_UNDO := "res://images/purchase/back.png"
+const SP_HINT := "res://images/purchase/magic.png"
+const SP_SHUFFLE := "res://images/purchase/shuffle.png"
+
+const SP_OK_BTN := "res://images/backgrounds/level.png"   # OK button image (agar alag wide button image ho to path badlo)
+const SP_BORDER := Color("#42210B")      # text border
+const SP_GRAD_TOP := Color("#FFF70C")    # text gradient (upar)
+const SP_GRAD_BOT := Color("#FF9500")    # text gradient (neeche)
+const SP_PANEL_BG := Color(1.0, 0.95, 0.84)
+const SP_PANEL_BORDER := Color(0.93, 0.55, 0.38)
+const SP_POPUP_MAX_W := 640.0
+const SP_POPUP_W_FRAC := 0.80      # pehle 0.89 -> popup chhota
+const SP_HEADER_UP_FRAC := 0.80    # pehle 0.68 -> header aur upar
+const SP_COIN_FRAC := 0.40         # same
+const SP_TOP_GAP := 0.0            # header ke neeche se coin row tak ka gap (pw ka hissa)
+const SP_COIN_ROT_DEG := -8.0     # coin ka tilt (degree). + = clockwise, - = anti-clockwise
+const SP_TEXT_GAP := -0.01        # +1200 aur Coins ke beech gap (pw ka hissa). Aur kam karna ho to -0.02
+const SP_GRADIENT_SHADER := """
+shader_type canvas_item;
+uniform vec4 top_color : source_color = vec4(1.0, 0.969, 0.047, 1.0);
+uniform vec4 bottom_color : source_color = vec4(1.0, 0.584, 0.0, 1.0);
+uniform float y_start = 0.0;
+uniform float y_end = 50.0;
+varying float ly;
+void vertex() {
+	ly = VERTEX.y;
+}
+void fragment() {
+	float t = clamp((ly - y_start) / max(y_end - y_start, 0.001), 0.0, 1.0);
+	COLOR = vec4(mix(top_color.rgb, bottom_color.rgb, t), COLOR.a);
+}
+"""
+var _sp_shader: Shader
 
 # The real cream card inside backgroundshare.png (the PNG is mostly empty
 # padding around it). Cropping to exactly this rect makes the card fill
@@ -50,10 +88,13 @@ const FONT_REGULAR_PATH := "res://fonts/Baloo_Bhai_2/static/BalooBhai2-Regular.t
 # Medium weight for the coin amount ("x1200") and the undo/hint/shuffle chips
 # ("x3") under each bundle title. The titles stay SemiBold.
 const FONT_MEDIUM_PATH := "res://fonts/Baloo_Bhai_2/static/BalooBhai2-Medium.ttf"
+# Bold weight, used only for the green price buttons.
+const FONT_BOLD_PATH := "res://fonts/Baloo_Bhai_2/static/BalooBhai2-Bold.ttf"
 const MEDIUM_THICKEN_U := 0.0   # extra stroke on Medium text (0 = pure Medium; try 0.4 for a touch bolder)
 var _font: Font
 var _font_regular: Font
 var _font_medium: Font
+var _font_bold: Font
 # Thickens SemiBold a little so it matches the Figma weight: the text is
 # also outlined in its OWN colour, this many design-units thick (0 = off).
 const TEXT_THICKEN_U := 0.9
@@ -66,6 +107,7 @@ const BUY_H := 33.0
 const TEXT_DARK := Color(0.36, 0.17, 0.05)   # brown text on cream cards
 
 var coin_pill_lbl: Label
+var _net: NoInternetWatcher
 
 var buy_buttons: Dictionary = {}   # product_id -> Button
 var buy_button_base_text: Dictionary = {}  # product_id -> its normal (non-pending) label
@@ -98,6 +140,8 @@ func _ready():
 		_font_regular = load(FONT_REGULAR_PATH)
 	if ResourceLoader.exists(FONT_MEDIUM_PATH):
 		_font_medium = load(FONT_MEDIUM_PATH)
+	if ResourceLoader.exists(FONT_BOLD_PATH):
+		_font_bold = load(FONT_BOLD_PATH)
 	IAPManager.products_loaded.connect(_on_products_loaded)
 	IAPManager.purchase_started.connect(_on_purchase_started)
 	IAPManager.purchase_succeeded.connect(_on_purchase_succeeded)
@@ -110,8 +154,41 @@ func _ready():
 	_fade_in()
 	_refresh_currency_pills()
 	Analytics.screen("shop")
+	_net = NoInternetWatcher.attach(self)
+	#AdManager.preload_interstitial()
+	if RemoteConfig.get_flag("common_show_banner"):
+		AdManager.show_banner("common")
 
 
+func _notification(what):
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if _popup != null and is_instance_valid(_popup):
+			return   # success popup khula ho to back ignore
+		_go_back()
+
+func _exit_tree() -> void:
+	AdManager.hide_banner("common")
+
+func _go_back() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	Analytics.track("shop_back")
+	AdManager.hide_banner("common")
+
+	# Jahan se aaye the wahin wapas: GameScreen se aaye to GameScreen, warna MainMenu.
+	var target := "res://scenes/MainMenu.tscn"
+	if GameData.shop_return_scene != "":
+		target = GameData.shop_return_scene
+		if GameData.shop_return_daily_date != "":
+			# Daily Challenge se aaye the to wahi challenge dobara khule
+			GameData.is_daily_challenge = true
+			GameData.daily_challenge_date = GameData.shop_return_daily_date
+	GameData.shop_return_scene = ""
+	GameData.shop_return_daily_date = ""
+
+	GameData.goto_scene(target)
+	
 func _fade_in():
 	modulate.a = 0.0
 	var t = create_tween()
@@ -136,7 +213,9 @@ static func _format_coins(n: int) -> String:
 		t = t.substr(0, t.length() - 2)
 	return t + suffix
 
-
+const HDR_PILL_W := 150.0   # coin + wisdom pill ki width. Aur chhoti: 140, badi: 165
+const TERMS_URL := "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
+const PRIVACY_URL := "https://tileclubgames.blogspot.com/2026/10/privacy-policy.html"
 func _build_ui():
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	# Same fallback GameScreen uses: a 0x0 size read here would collapse
@@ -146,7 +225,7 @@ func _build_ui():
 	var vh = size.y if size.y > 1.0 else vp.y
 
 	# splash.png behind everything (no dim - it's the same art as the menu).
-	UiKit.add_image_background(self, Color(0.15, 0.35, 0.55), BG_IMG)
+	SkyScene.build(self, "splash", false)
 
 	is_phone = vw <= PHONE_MAX_W
 	var card_w = minf(vw - 2.0 * SIDE_MARGIN, MAX_CARD_W)
@@ -155,16 +234,14 @@ func _build_ui():
 	# ---------- Header: back button (left) + coin pill (right) ----------
 	var hdr_btn_sz = 96.0
 	var back_btn = UiKit.make_image_button(Vector2(20, UiKit.HEADER_TOP), hdr_btn_sz, BACK_IMG, "<")
-	back_btn.pressed.connect(func():
-		Analytics.track("shop_back")
-		GameData.goto_scene("res://scenes/MainMenu.tscn")
-	)
+	back_btn.pressed.connect(_go_back)
 	add_child(back_btn)
 	_build_coin_pill(vw, hdr_btn_sz)
 
 	# ---------- Scrollable body ----------
+	ad_reserve = 70.0 if RemoteConfig.get_flag("common_show_banner") else 0.0
 	var list_top = UiKit.HEADER_TOP + hdr_btn_sz + 18.0
-	var scroll = UiKit.make_centered_scroll(Vector2(0, list_top), Vector2(vw, vh - list_top))
+	var scroll = UiKit.make_centered_scroll(Vector2(0, list_top), Vector2(vw, vh - list_top - ad_reserve))
 	add_child(scroll)
 	var center: CenterContainer = scroll.get_child(0)
 	var list = VBoxContainer.new()
@@ -186,25 +263,23 @@ func _build_ui():
 	for pid in IAPManager.COIN_PACKS.keys():
 		list.add_child(_build_coin_row(pid, IAPManager.get_coin_amount(pid), card_w))
 
-	# Restore purchases
-	var restore_btn = Button.new()
-	restore_btn.text = ""
-	_apply_font(restore_btn)
-	restore_btn.custom_minimum_size = Vector2(0, 56.0 * u)
-	restore_btn.add_theme_font_size_override("font_size", int(round(15.0 * u)))
-	restore_btn.add_theme_color_override("font_color", Color(1, 1, 1))
-	restore_btn.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
-	restore_btn.add_theme_constant_override("outline_size", 4)
-	restore_btn.focus_mode = Control.FOCUS_NONE
-	restore_btn.flat = true
-	restore_btn.mouse_filter = Control.MOUSE_FILTER_PASS
-	restore_btn.pressed.connect(func():
-		Analytics.track("restore_click")
-		_toast("Restoring purchases…")
-		IAPManager.restore_purchases()
-	)
-	UiKit.add_press_bounce(restore_btn)
-	list.add_child(restore_btn)
+	# Restore Purchases  •  Terms of Use  •  Privacy Policy (ek hi line me, teeno clickable)
+	var links = RichTextLabel.new()
+	links.bbcode_enabled = true
+	links.fit_content = true
+	links.scroll_active = false
+	links.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	links.custom_minimum_size = Vector2(0, 56.0 * u)
+	links.mouse_filter = Control.MOUSE_FILTER_PASS   # scroll bhi chalta rahe
+	if _font != null:
+		links.add_theme_font_override("normal_font", _font)
+	links.add_theme_font_size_override("normal_font_size", int(round(13.0 * u)))
+	links.add_theme_color_override("default_color", Color(1, 1, 1))
+	links.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
+	links.add_theme_constant_override("outline_size", 4)
+	links.text = "[center][url=restore][u]Restore Purchases[/u][/url]   •   [url=terms][u]Terms of Use[/u][/url]   •   [url=privacy][u]Privacy Policy[/u][/url][/center]"
+	links.meta_clicked.connect(_on_footer_link)
+	list.add_child(links)
 
 	# Breathing room under the last item (home indicator / ad strip).
 	var bottom_space = Control.new()
@@ -216,7 +291,7 @@ func _build_ui():
 	toast_label = Label.new()
 	toast_label.text = ""
 	_apply_font(toast_label)
-	toast_label.position = Vector2(0, vh - 110)
+	toast_label.position = Vector2(0, vh - 110 - ad_reserve)
 	toast_label.size = Vector2(vw, 40)
 	toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast_label.add_theme_font_size_override("font_size", 22)
@@ -227,12 +302,11 @@ func _build_ui():
 	toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(toast_label)
 
-
 # Same coin counter as the gameplay header: dark pill + coin overlapping
 # its left edge + count centred in the free area to the right.
 func _build_coin_pill(vw: float, hdr_btn_sz: float) -> void:
 	var pill_h = 76.0
-	var pill_w = 176.0
+	var pill_w = HDR_PILL_W
 	var coin_sz = 80.0
 	var coin_overlap = 22.0
 	var panel = Control.new()
@@ -382,10 +456,10 @@ func _build_bundle_card(product_id: String, title_text: String, card_w: float) -
 		_put(card, chip, 97.6 + i * (chip_w + chip_gap), 63, chip_w, 27)
 
 	# Price button, right side.
+	# (Bundles consumable hain, baar-baar kharide ja sakte hain: "Owned" nahi lagta.)
 	var buy_btn = _make_buy_button(product_id)
-	_put(card, buy_btn, DESIGN_CARD_W - 10 - BUY_W, 14, BUY_W, BUY_H)
+	_put(card, buy_btn, DESIGN_CARD_W - 10 - BUY_W, (71.0 - BUY_H) / 2.0, BUY_W, BUY_H)
 	return card
-
 
 func _make_chip(icon_path: String, text: String, chip_w: float) -> Control:
 	var chip = PanelContainer.new()
@@ -428,9 +502,23 @@ func _build_remove_ads_row(card_w: float) -> Control:
 
 	var buy_btn = _make_buy_button(product_id)
 	_put(card, buy_btn, DESIGN_CARD_W - 10 - BUY_W, (71.0 - BUY_H) / 2.0, BUY_W, BUY_H)
+
+	# Remove Ads non-consumable hai: kharidne ke baad "Owned"
+	if GameData.ads_removed:
+		_mark_owned(product_id)
 	return card
 
-
+func _mark_owned(pid: String) -> void:
+	if not buy_buttons.has(pid):
+		return
+	var b: Button = buy_buttons[pid]
+	if not is_instance_valid(b):
+		return
+	b.disabled = true
+	b.text = "Owned"
+	_fit_buy_text(b, "Owned")
+	buy_button_base_text[pid] = "Owned"
+	
 func _build_coin_row(product_id: String, amount: int, card_w: float) -> Control:
 	var row_h = DESIGN_CARD_W * 512.0 / 3274.0 * 1.0
 	var card = _make_card(ROW_BG, card_w, row_h * 1.0 * u)
@@ -454,6 +542,9 @@ func _make_buy_button(product_id: String) -> Button:
 	var label_text = IAPManager.get_price_text(product_id)
 	btn.text = label_text
 	_apply_font(btn)
+	# Price text uses the Bold weight.
+	if _font_bold != null:
+		btn.add_theme_font_override("font", _font_bold)
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.mouse_filter = Control.MOUSE_FILTER_PASS
 	btn.clip_text = true
@@ -487,15 +578,16 @@ func _make_buy_button(product_id: String) -> Button:
 
 # Real StoreKit prices can be long ("₹ 1,499.00", "CHF 12.90"), so the
 # font shrinks with the text instead of overflowing the button.
+# (Sizes are bigger than before; if text gets cut, lower the 17.0 to 16.0.)
 func _fit_buy_text(btn: Button, text: String) -> void:
 	var n = text.length()
-	var f = 15.0
+	var f = 17.0
 	if n > 9:
-		f = 9.5
+		f = 10.5
 	elif n > 7:
-		f = 11.0
-	elif n > 5:
 		f = 12.5
+	elif n > 5:
+		f = 14.5
 	btn.add_theme_font_size_override("font_size", int(round(f * u)))
 
 
@@ -562,7 +654,6 @@ func _on_remote_config_ready():
 	if IAPManager.shop_signature() != _built_sig:
 		get_tree().reload_current_scene()
 
-
 # ---------------------------------------------------------------
 # Purchase success popup
 # ---------------------------------------------------------------
@@ -583,10 +674,114 @@ func _reward_text(pid: String) -> String:
 		lines.append("+%d Coins" % IAPManager.REMOVE_ADS_SALE_COINS)
 	return "\n".join(lines)
 
+# Popup me kya dikhana hai (coins, powerups, ads removed).
+func _reward_data(pid: String) -> Dictionary:
+	var d := {"coins": 0, "undo": 0, "hint": 0, "shuffle": 0, "ads_removed": false}
+	if IAPManager.COIN_PACKS.has(pid):
+		d["coins"] = IAPManager.get_coin_amount(pid)
+	elif IAPManager.BUNDLES.has(pid):
+		var b: Dictionary = IAPManager.get_bundle(pid)
+		d["coins"] = int(b.get("coins", 0))
+		d["undo"] = int(b.get("undo", 0))
+		d["hint"] = int(b.get("hint", 0))
+		d["shuffle"] = int(b.get("shuffle", 0))
+	elif pid == IAPManager.REMOVE_ADS_ID:
+		d["ads_removed"] = true
+		d["coins"] = IAPManager.get_remove_ads_bonus()
+	elif pid == IAPManager.REMOVE_ADS_SALE_ID:
+		d["ads_removed"] = true
+		d["coins"] = IAPManager.REMOVE_ADS_SALE_COINS
+	return d
+
+
+func _sp_label(text: String, fs: int, sz: Vector2) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.size = sz
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _font_bold != null:
+		l.add_theme_font_override("font", _font_bold)
+	l.add_theme_font_size_override("font_size", fs)
+	return l
+
+
+# Border (#42210B) wala text. gradient = true -> fill #FFF70C -> #FF9500,
+# false -> fill white. Border alag layer me neeche hai, isliye gradient
+# border ko rang nahi karta.
+func _make_fancy_text(text: String, fs: int, sz: Vector2, gradient: bool = true) -> Control:
+	var root := Control.new()
+	root.custom_minimum_size = sz
+	root.size = sz
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	# Layer 1: border
+	var border := _sp_label(text, fs, sz)
+	border.add_theme_color_override("font_color", SP_BORDER)
+	border.add_theme_color_override("font_outline_color", SP_BORDER)
+	border.add_theme_constant_override("outline_size", maxi(4, int(fs * 0.18)))
+	root.add_child(border)
+
+	# Layer 2: fill
+	var fill := _sp_label(text, fs, sz)
+	fill.add_theme_color_override("font_color", Color(1, 1, 1))
+	fill.add_theme_constant_override("outline_size", 0)
+	if gradient:
+		if _sp_shader == null:
+			_sp_shader = Shader.new()
+			_sp_shader.code = SP_GRADIENT_SHADER
+		var mat := ShaderMaterial.new()
+		mat.shader = _sp_shader
+		mat.set_shader_parameter("top_color", SP_GRAD_TOP)
+		mat.set_shader_parameter("bottom_color", SP_GRAD_BOT)
+		mat.set_shader_parameter("y_start", sz.y * 0.5 - fs * 0.45)
+		mat.set_shader_parameter("y_end", sz.y * 0.5 + fs * 0.45)
+		fill.material = mat
+	root.add_child(fill)
+	return root
+
+
+func _make_reward_chip(icon_path: String, text: String, w: float, h: float) -> Control:
+	var chip := Panel.new()
+	chip.size = Vector2(w, h)
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1.0, 0.93, 0.80, 0.55)
+	sb.border_color = SP_PANEL_BORDER
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(int(h * 0.22))
+	chip.add_theme_stylebox_override("panel", sb)
+
+	if ResourceLoader.exists(icon_path):
+		var isz := h * 0.46
+		var ic := TextureRect.new()
+		ic.texture = load(icon_path)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ic.size = Vector2(isz, isz)
+		ic.position = Vector2((w - isz) / 2.0, h * 0.08)
+		chip.add_child(ic)
+
+	var lbl := _sp_label(text, int(h * 0.17), Vector2(w, h * 0.34))
+	lbl.position = Vector2(0, h * 0.58)
+	lbl.add_theme_color_override("font_color", TEXT_DARK)
+	lbl.add_theme_color_override("font_outline_color", TEXT_DARK)
+	lbl.add_theme_constant_override("outline_size", 0)
+	chip.add_child(lbl)
+	return chip
+
 
 func _show_success_popup(product_id: String) -> void:
 	if _popup != null and is_instance_valid(_popup):
 		_popup.queue_free()
+
+	var vp = get_viewport_rect().size
+	var vw = size.x if size.x > 1.0 else vp.x
+	var vh = size.y if size.y > 1.0 else vp.y
+	var data := _reward_data(product_id)
 
 	_popup = Control.new()
 	_popup.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -599,91 +794,213 @@ func _show_success_popup(product_id: String) -> void:
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	_popup.add_child(dim)
 
-	var center = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_popup.add_child(center)
+	# ---------- sizes (sab kuch popup width `pw` se) ----------
+	var pw := minf(vw * SP_POPUP_W_FRAC, SP_POPUP_MAX_W)
+	var pad := pw * 0.06
 
-	var panel = PanelContainer.new()
-	var sb = StyleBoxFlat.new()
-	sb.bg_color = Color(1.0, 0.95, 0.84)
-	sb.border_color = Color(0.93, 0.55, 0.38)
-	sb.set_border_width_all(max(2, int(round(3.0 * u))))
-	sb.set_corner_radius_all(int(round(22.0 * u)))
-	sb.content_margin_left = 22.0 * u
-	sb.content_margin_right = 22.0 * u
-	sb.content_margin_top = 22.0 * u
-	sb.content_margin_bottom = 22.0 * u
+	var header_tex: Texture2D = null
+	if ResourceLoader.exists(SP_HEADER):
+		header_tex = load(SP_HEADER)
+	var header_w := pw * 0.96
+	var header_h := header_w * 0.30
+	if header_tex != null and header_tex.get_width() > 0:
+		header_h = header_w * float(header_tex.get_height()) / float(header_tex.get_width())
+	var header_up := header_h * SP_HEADER_UP_FRAC   # header ka hissa panel ke UPAR
+
+	# ---------- OK button size (image ka aspect ratio bacha ke) ----------
+	var ok_tex: Texture2D = null
+	if ResourceLoader.exists(SP_OK_BTN):
+		ok_tex = load(SP_OK_BTN)
+	var ok_aspect := 5.6   # fallback (w / h)
+	if ok_tex != null and ok_tex.get_height() > 0:
+		ok_aspect = float(ok_tex.get_width()) / float(ok_tex.get_height())
+	var ok_w := pw * 0.84
+	var ok_h := ok_w / ok_aspect
+	if ok_h > pw * 0.17:
+		ok_h = pw * 0.17
+		ok_w = ok_h * ok_aspect
+
+	# ---------- vertical layout ----------
+		# ---------- vertical layout ----------
+	var y := (header_h - header_up) + pw * SP_TOP_GAP
+	var coin_sz := pw * SP_COIN_FRAC
+	var row_h := coin_sz * 0.90
+	var coin_row_y := y
+	y += row_h + pw * 0.02
+
+	var has_powerups: bool = data["undo"] > 0 or data["hint"] > 0 or data["shuffle"] > 0
+	var chip_h := pw * 0.25
+	var chips_y := y
+	if has_powerups:
+		y += chip_h + pw * 0.03
+
+	var ads_y := y
+	if data["ads_removed"]:
+		y += pw * 0.10
+
+	var ok_y := y + pw * 0.01
+	var panel_h := ok_y + ok_h + pw * 0.05
+
+	# ---------- panel (koi border nahi) ----------
+	var panel := Panel.new()
+	panel.size = Vector2(pw, panel_h)
+	panel.position = Vector2((vw - pw) / 2.0, (vh - panel_h) / 2.0 + header_up * 0.5)
+	panel.pivot_offset = panel.size / 2.0
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = SP_PANEL_BG
+	sb.set_border_width_all(0)
+	sb.set_corner_radius_all(int(pw * 0.08))
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.custom_minimum_size = Vector2(300.0 * u, 0)
-	center.add_child(panel)
+	_popup.add_child(panel)
 
-	var vb = VBoxContainer.new()
-	vb.add_theme_constant_override("separation", int(round(12.0 * u)))
-	panel.add_child(vb)
+	# ---------- coin art + "+6800" / "Coins" ----------
+		# ---------- coin art + "+amount" / "Coins" ----------
+	if ResourceLoader.exists(SP_COIN):
+		var coin := TextureRect.new()
+		coin.texture = load(SP_COIN)
+		coin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		coin.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		coin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		coin.size = Vector2(coin_sz, coin_sz)
+		coin.position = Vector2(pw * 0.02, coin_row_y + (row_h - coin_sz) / 2.0)
+		coin.pivot_offset = coin.size / 2.0
+		coin.rotation_degrees = SP_COIN_ROT_DEG
+		panel.add_child(coin)
 
-	var title = _make_label("Purchase Successful!", 24.0, TEXT_DARK)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.custom_minimum_size = Vector2(0, 34.0 * u)
-	vb.add_child(title)
+	var tx := pw * 0.02 + coin_sz + pw * 0.01
+	var tw := pw - tx - pad
 
-	var body = _make_label(_reward_text(product_id), 20.0, TEXT_DARK, false, true)
-	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(body)
+	# Dono text ek group me, row ke beech me (gap SP_TEXT_GAP se control hota hai)
+	var amt_fs := int(pw * 0.125)
+	var cn_fs := int(pw * 0.085)
+	var amt_h := amt_fs * 1.3
+	var cn_h := cn_fs * 1.3
+	var block_h := amt_h + cn_h + pw * SP_TEXT_GAP
+	var block_y := coin_row_y + (row_h - block_h) / 2.0
 
-	# OK button (same green button art as the price buttons)
-	var ok = Button.new()
-	ok.text = "OK"
-	_apply_font(ok)
+	var amt := _make_fancy_text("+%d" % int(data["coins"]), amt_fs, Vector2(tw, amt_h), true)
+	amt.position = Vector2(tx, block_y)
+	panel.add_child(amt)
+
+	# "Coins": #42210B fill, bina border
+	var coins_txt := _sp_label("Coins", cn_fs, Vector2(tw, cn_h))
+	coins_txt.position = Vector2(tx, block_y + amt_h + pw * SP_TEXT_GAP)
+	coins_txt.add_theme_color_override("font_color", SP_BORDER)
+	coins_txt.add_theme_color_override("font_outline_color", SP_BORDER)
+	coins_txt.add_theme_constant_override("outline_size", 0)
+	panel.add_child(coins_txt)
+	
+	# ---------- undo / hint / shuffle chips ----------
+	if has_powerups:
+		var gap := pw * 0.03
+		var chip_w := (pw - 2.0 * pad - 2.0 * gap) / 3.0
+		var items := [
+			[SP_UNDO, "+%d Undo" % int(data["undo"])],
+			[SP_HINT, "+%d Hint" % int(data["hint"])],
+			[SP_SHUFFLE, "+%d Shuffle" % int(data["shuffle"])],
+		]
+		for i in range(items.size()):
+			var chip := _make_reward_chip(items[i][0], items[i][1], chip_w, chip_h)
+			chip.position = Vector2(pad + i * (chip_w + gap), chips_y)
+			panel.add_child(chip)
+
+	# ---------- Remove Ads ----------
+	if data["ads_removed"]:
+		var ads_lbl := _sp_label("Ads Removed", int(pw * 0.065), Vector2(pw, pw * 0.09))
+		ads_lbl.position = Vector2(0, ads_y)
+		ads_lbl.add_theme_color_override("font_color", TEXT_DARK)
+		ads_lbl.add_theme_color_override("font_outline_color", TEXT_DARK)
+		ads_lbl.add_theme_constant_override("outline_size", 0)
+		panel.add_child(ads_lbl)
+
+	# ---------- OK button (TextureButton: image kheechti nahi) ----------
+	var ok := TextureButton.new()
+	ok.texture_normal = ok_tex
+	ok.ignore_texture_size = true
+	ok.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
 	ok.focus_mode = Control.FOCUS_NONE
-	ok.custom_minimum_size = Vector2(0, 46.0 * u)
-	ok.add_theme_font_size_override("font_size", int(round(20.0 * u)))
-	ok.add_theme_color_override("font_color", Color(1, 1, 1))
-	ok.add_theme_color_override("font_outline_color", Color(0.12, 0.3, 0.05, 0.95))
-	ok.add_theme_constant_override("outline_size", int(round(3.0 * u)))
-	if ResourceLoader.exists(BUY_BTN):
-		var st = StyleBoxTexture.new()
-		st.texture = load(BUY_BTN)
-		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
-			ok.add_theme_stylebox_override(state, st)
+	ok.size = Vector2(ok_w, ok_h)
+	ok.position = Vector2((pw - ok_w) / 2.0, ok_y)
+	ok.pivot_offset = ok.size / 2.0
+	panel.add_child(ok)
+
+	var ok_lbl := _sp_label("OK", int(ok_h * 0.40), Vector2(ok_w, ok_h))
+	ok_lbl.position = Vector2(0, -ok_h * 0.03)
+	ok_lbl.add_theme_color_override("font_color", Color(1, 1, 1))
+	ok_lbl.add_theme_color_override("font_outline_color", Color(0.12, 0.3, 0.05, 0.95))
+	ok_lbl.add_theme_constant_override("outline_size", maxi(3, int(ok_h * 0.10)))
+	ok.add_child(ok_lbl)
+
 	UiKit.add_press_bounce(ok)
 	ok.pressed.connect(func():
 		Analytics.track("purchase_popup_ok", _purchase_params(product_id))
 		if _popup != null and is_instance_valid(_popup):
 			_popup.queue_free()
 		_popup = null
-		_animate_coins()   # coins now count up in the pill
+		_animate_coins()
 	)
-	vb.add_child(ok)
 
-	# pop-in animation
-	panel.pivot_offset = panel.get_combined_minimum_size() / 2.0
+	# ---------- header ribbon (header.png) - sabse upar ----------
+	if header_tex != null:
+		var header := TextureRect.new()
+		header.texture = header_tex
+		header.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		header.stretch_mode = TextureRect.STRETCH_SCALE
+		header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		header.size = Vector2(header_w, header_h)
+		header.position = Vector2((pw - header_w) / 2.0, -header_up)
+		panel.add_child(header)
+
+	# ---------- pop-in ----------
 	panel.scale = Vector2(0.8, 0.8)
 	_popup.modulate.a = 0.0
 	var t = create_tween().set_parallel(true)
 	t.tween_property(_popup, "modulate:a", 1.0, 0.15)
 	t.tween_property(panel, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-
-
+	
 # ---------------------------------------------------------------
 # IAPManager signal handlers
 # ---------------------------------------------------------------
 
 func _on_products_loaded(_prices: Dictionary):
 	for pid in buy_buttons.keys():
-		if not IAPManager.is_pending(pid):
-			var new_text = IAPManager.get_price_text(pid)
-			buy_buttons[pid].text = new_text
-			_fit_buy_text(buy_buttons[pid], new_text)
-			buy_button_base_text[pid] = new_text
+		if IAPManager.is_pending(pid):
+			continue
+		if GameData.ads_removed and IAPManager.NON_CONSUMABLE.has(pid):
+			continue   # "Owned" hi rahe
+		var new_text = IAPManager.get_price_text(pid)
+		buy_buttons[pid].text = new_text
+		_fit_buy_text(buy_buttons[pid], new_text)
+		buy_button_base_text[pid] = new_text
 
-
+func _reset_buy_button(pid: String) -> void:
+	if not buy_buttons.has(pid):
+		return
+	var b: Button = buy_buttons[pid]
+	if not is_instance_valid(b):
+		return
+	if GameData.ads_removed and IAPManager.NON_CONSUMABLE.has(pid):
+		_mark_owned(pid)
+		return
+	b.disabled = false
+	b.text = buy_button_base_text.get(pid, IAPManager.get_price_text(pid))
+	_fit_buy_text(b, b.text)
+	
+# product_id match na ho to jo bhi button "…" par atka hai use wapas normal karo
+func _reset_all_pending_buttons() -> void:
+	for pid in buy_buttons.keys():
+		var b: Button = buy_buttons[pid]
+		if is_instance_valid(b) and b.text == "…":
+			_reset_buy_button(pid)
+			
 func _on_buy_pressed(product_id: String):
 	if IAPManager.is_pending(product_id):
 		return
+	if _net != null and not _net.ensure_online():
+		return   # popup dikh jayega
 	Analytics.track("purchase_click", _purchase_params(product_id))
 	IAPManager.purchase(product_id)
-
 
 func _on_purchase_started(product_id: String):
 	_started_here[product_id] = true
@@ -692,11 +1009,14 @@ func _on_purchase_started(product_id: String):
 		buy_buttons[product_id].text = "…"
 		buy_buttons[product_id].disabled = true
 
-
 func _on_purchase_succeeded(product_id: String):
 	if buy_buttons.has(product_id):
-		buy_buttons[product_id].disabled = false
-		buy_buttons[product_id].text = buy_button_base_text.get(product_id, IAPManager.get_price_text(product_id))
+		if IAPManager.NON_CONSUMABLE.has(product_id):
+			_mark_owned(product_id)
+		else:
+			buy_buttons[product_id].disabled = false
+			buy_buttons[product_id].text = buy_button_base_text.get(product_id, IAPManager.get_price_text(product_id))
+			_fit_buy_text(buy_buttons[product_id], buy_buttons[product_id].text)
 
 	# Popup + success event only when the purchase was started on THIS screen.
 	if _started_here.has(product_id):
@@ -705,24 +1025,43 @@ func _on_purchase_succeeded(product_id: String):
 		_show_success_popup(product_id)
 	else:
 		_refresh_currency_pills()   # restore / old pending transaction
-
-
+		
 func _on_purchase_failed(product_id: String, message: String):
 	_started_here.erase(product_id)
 	if buy_buttons.has(product_id):
-		buy_buttons[product_id].disabled = false
-		buy_buttons[product_id].text = buy_button_base_text.get(product_id, IAPManager.get_price_text(product_id))
+		_reset_buy_button(product_id)
+	else:
+		# cancel par product_id khali/alag aaya -> sab pending buttons reset
+		_reset_all_pending_buttons()
+		_started_here.clear()
 
-	var p := _purchase_params(product_id)
-	p["message"] = message
-	if message.begins_with("Purchase cancelled"):
+	var p := {"product_id": product_id, "message": message}
+	if buy_buttons.has(product_id):
+		p = _purchase_params(product_id)
+		p["message"] = message
+	if message.to_lower().contains("cancel"):
 		Analytics.track("purchase_cancel", p)
 	else:
 		Analytics.track("purchase_fail", p)
 	_toast(message)
 
-
-func _on_restore_finished(_restored_ids: Array):
-	Analytics.track("restore_finished")
+func _on_footer_link(meta) -> void:
+	match str(meta):
+		"restore":
+			Analytics.track("restore_click")
+			_toast("Restoring purchases…")
+			IAPManager.restore_purchases()
+		"terms":
+			Analytics.track("terms_click")
+			OS.shell_open(TERMS_URL)
+		"privacy":
+			Analytics.track("privacy_policy_click")
+			OS.shell_open(PRIVACY_URL)
+			
+func _on_restore_finished(restored_ids: Array):
+	Analytics.track("restore_finished", {"count": restored_ids.size()})
 	_refresh_currency_pills()
-	_toast("Restore finished.")
+	if restored_ids.is_empty():
+		_toast("No purchases to restore.")
+	else:
+		_toast("Purchases restored.")

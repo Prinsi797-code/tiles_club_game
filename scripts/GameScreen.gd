@@ -7,17 +7,91 @@ const SPACING_X = 1.0
 const SPACING_Y = 1.0
 const SPACING_RATIO = 0.82
 const TRAY_SIZE = 7
+const DEFAULT_BG_IMAGE := "res://images/home/Bg1.png"
+const FALLBACK_BG_COLOR := Color("#0B1A2B")
+const INTERSTITIAL_EVERY_LEVELS := 3
+const SPECIAL_MAX_PROBE := 30
+const SP_EVERY_LEVELS := 5
+const BlastBoardScript = preload("res://scripts/BlastBoard.gd")
+var blast_board: Control = null
+const BLAST_TIME_SEC := 120.0      # total time
+const BLAST_REFILL_SEC := 60.0     # itni der tak naye tiles aate hain (1:30)
+const BLAST_EXTRA_SEC := 30.0      # "One more chance" par extra time
+var _blast_time_left := 0.0
+var _blast_running := false
+var _blast_refill_on := true
+var blast_timer_panel: Panel
+var blast_timer_label: Label
 
+var _blast_total_time := BLAST_TIME_SEC
+var _blast_refill_sec := BLAST_REFILL_SEC
+var _blast_layout: Dictionary = {}
+
+const PU_HEADER_IMG := "res://images/home/gemmoreheader.png"
+const PU_AD_BTN_IMG := "res://images/home/adsbg.png"
+const PU_COIN_BTN_IMG := "res://images/home/coinusebg.png"
+const PU_PLAY_ICON := "res://images/home/play.png"
+const PU_BG := Color("#FBEBD1")
+const PU_TEXT_BROWN := Color("#743D1B")
+const PU_GREEN_OUTLINE := Color("#1E6B12")
+const PU_BLUE_OUTLINE := Color("#0B2C8F")
+const PU_POPUP_MAX_W := 700.0      # pehle 560 - popup ki max width
+const PU_SIDE_MARGIN := 36.0       # screen ke left/right ka gap (pehle 70 tha)
+const PU_HEADER_W_FRAC := 0.80     # header width / popup width
+const PU_BTN_W_FRAC := 0.90        # button width / popup width
+const PU_CLOSE_FRAC := 0.15        # close (X) button size / popup width (pehle 0.11)
+const PU_HEADER_UP_FRAC := 0.55    # header ka kitna hissa popup ke UPAR nikle (0.5-0.7)
+
+const TILESET_BG_IMAGES := {
+	"fruit":   "res://images/home/Bg2.png",
+	"country": "res://images/home/Bg4.png",
+	"animals": "res://images/home/Bg7.png",
+	"mahjong": "res://images/home/Bg6.png",
+	"candy":   "res://images/home/Bg5.png",
+}
+
+const TILESET_SPECIAL := {
+	"default": ["res://images/tiles/tilesets/main", "sp"],
+	"fruit": ["res://images/tiles/tilesets/fruit/", "sp"],
+	"country": ["res://images/tiles/tilesets/country/", "sp"],
+	"animals": ["res://images/tiles/tilesets/animals/", "sp"],
+	"mahjong": ["res://images/tiles/tilesets/mahjong/", "sp"],
+	"candy":   ["res://images/tiles/tilesets/candy/", "sp"],
+}
+
+func _get_tileset_special_paths() -> Array:
+	var id := _active_tileset_id()
+	if id == "custom":
+		return []   # custom tileset me special tiles nahi
+	var folder := "res://images/tiles/tilesets/main/" if id == "default" else "res://images/tiles/tilesets/%s/" % id
+	var out: Array = []
+	for n in range(1, SPECIAL_MAX_PROBE + 1):
+		var p1 := "%ssp%d.png" % [folder, n]
+		var p2 := "%ssp_%d.png" % [folder, n]
+		if ResourceLoader.exists(p1):
+			out.append(p1)
+		elif ResourceLoader.exists(p2):
+			out.append(p2)
+		else:
+			break
+	return out
+
+func _special_index_for_level(count: int) -> int:
+	if count <= 0 or GameData.is_daily_challenge:
+		return -1
+	var stage: int = maxi(0, GameData.level - 1) / SP_EVERY_LEVELS
+	if stage < 1:
+		return -1
+	return (stage - 1) % count
 # ---- FIXED TILE SIZE (har level me same) ----
 # Tile ki width = board width * TILE_W_FRAC (TILE_W_MIN..TILE_W_MAX ke beech).
 # Bada chahiye to TILE_W_FRAC badhao (0.13), chhota chahiye to kam karo (0.10).
 const TILE_W_FRAC := 0.18
 const TILE_W_MIN := 110.0
 const TILE_W_MAX := 240.0
-# Overlap ki limit (0.3 = tiles sirf 30% alag, baaki upar-niche).
-# Bada level fit karne ke liye tiles overlap hongi, chhoti nahi hongi.
-# Overlap zyada lage to 0.5 kar do.
+const TILE_W_MAX_TABLET := 150.0 
 const OVERLAP_MIN_STEP := 0.40
+const TILE_W_FLOOR := 60.0   
 
 const BACK_IMG = "res://images/backgrounds/backbutton.png"   # header back button image
 const SETTINGS_IMG = "res://images/backgrounds/setting.png"   # header settings button image
@@ -63,12 +137,29 @@ func _build_symbols():
 	SYMBOLS.clear()
 	var images = GameData.get_active_tile_images()
 	var image_urls = GameData.get_active_tile_image_urls()
-	for i in range(SYMBOL_CODES.size()):
+
+	var sp_paths: Array = _get_tileset_special_paths()
+	var sp_idx := _special_index_for_level(sp_paths.size())
+	print("SP paths: ", sp_paths.size(), " | idx: ", sp_idx, " | level: ", GameData.level, " | tileset: ", _active_tileset_id())
+
+	# Custom tileset me user ne 9 ya 10 photos li hongi - utne hi tile types.
+	var type_count: int = SYMBOL_CODES.size()
+	if _active_tileset_id() == "custom":
+		type_count = mini(type_count, images.size())
+
+	for i in range(type_count):
+		var img: String = images[i] if i < images.size() else ""
+		var url: String = image_urls[i] if i < image_urls.size() else ""
+
+		if i == sp_idx and sp_idx < sp_paths.size():
+			img = sp_paths[sp_idx]
+			url = ""
+
 		SYMBOLS.append({
 			"code": SYMBOL_CODES[i],
 			"color": SYMBOL_COLORS[i],
-			"image": images[i] if i < images.size() else "",
-			"image_url": image_urls[i] if i < image_urls.size() else "",
+			"image": img,
+			"image_url": url,
 		})
 
 var board_tiles: Array = []
@@ -110,10 +201,14 @@ var level_title_label: Label
 var toast_label: Label
 var overlay_layer: Control
 
-# Hint button reference + "hint is currently tapping tiles" flag.
+# Powerup button references + flags.
 var hint_btn_node: Button
+var undo_btn_node: Button
+var shuffle_btn_node: Button
 var _hint_busy := false
-
+var _ad_busy := false 
+var _ad_loaders := {}
+var _leaving := false
 const FAST_MATCH_MAX_GAP_MS := 2500
 
 # ---------------------------------------------------------------
@@ -150,51 +245,241 @@ const BIRD_SHEET_COLS := 9
 const BIRD_SHEET_ROWS := 9
 const BIRD_FRAME_COUNT := 81
 const BIRD_FPS := 25.0
-const BIRD_MIN_STREAK := 2
+const BIRD_MIN_STREAK := 5
 const BIRD_HEIGHT_FRAC := 0.5    # vertical position, 0.5 = middle of the screen
 const BIRD_WIDTH_FRAC := 1.0     # frame width / screen width (bigger = bigger sparrow)
 var _bird_sprite: Sprite2D
 var _bird_tween: Tween
-
+const PRAISE_GREAT_STREAK := 2          # 3rd lagatar match par great
+const PRAISE_AMAZING_STREAK := 4        # 5th match par amazing
+const PRAISE_CONGRATS_STREAK := 6       # 7th match par congratulation
 # ---- Analytics (Firebase) ----
 var _level_start_ms: int = 0
 var _tap_count: int = 0
 var _fail_count: int = 0
 
+const AD_RETRY_INTERVAL := 20.0   # net wapas aane par ads dobara try karne ka gap (sec)
+func _preload_continue_ad() -> void:
+	if not RemoteConfig.get_flag("challenge_reward_flag"):
+		return
+	var ad_id: String = RemoteConfig.get_id("challenge_reward_id")
+	if ad_id == "":
+		return
+	AdManager.want_rewarded(ad_id)
+	
 func _ready():
 	Analytics.screen("game")
 	_build_symbols()
 	_build_ui()
-	generate_level()
+	if GameData.blast_mode and not GameData.is_daily_challenge:
+		_start_blast_mode()
+	else:
+		generate_level()
 	_fade_in()
+
+	AdManager.preload_game_screen_ads()
+	AdManager.preload_interstitial("sub")
+	_preload_continue_ad()          # <- NEW
+	AdManager.rewarded_ready.connect(_on_ad_ready)
+
+	var retry := Timer.new()
+	retry.wait_time = AD_RETRY_INTERVAL
+	retry.autostart = true
+	retry.timeout.connect(func():
+		AdManager.preload_game_screen_ads()
+		AdManager.preload_interstitial("sub")
+		_preload_continue_ad()      # <- NEW
+		AdManager.show_level_banner_if_enabled()
+	)
+	add_child(retry)
+
+func _start_blast_mode() -> void:
+	# normal tray + powerups blast mode me nahi chahiye
+	tray_container.visible = false
+	for b in [undo_btn_node, hint_btn_node, shuffle_btn_node]:
+		if is_instance_valid(b):
+			b.visible = false
+
+	if is_instance_valid(blast_board):
+		blast_board.queue_free()
+
+	tile_aspect = _compute_tile_aspect()
+	var vw = size.x if size.x > 1.0 else get_viewport_rect().size.x
+	var top = tray_top_y + 64.0          # upar timer ke liye jagah
+	_blast_layout = BlastShapes.get_layout(GameData.level)
+	_blast_total_time = _blast_layout["time"]
+	_blast_refill_sec = _blast_layout["refill_sec"]
+
+	var bb = BlastBoardScript.new()
+	bb.position = Vector2(12, top)
+	bb.size = Vector2(vw - 24.0, board_bottom_y - top)
+	add_child(bb)
+	bb.setup(SYMBOLS.slice(0, _blast_layout["types"]), tile_aspect, _blast_layout)  # <- layout bhi bhejo
+	bb.cleared.connect(_on_blast_cleared)
+	blast_board = bb
+
+	_build_blast_timer_ui(vw)
+	_blast_time_left = _blast_total_time
+	_blast_refill_on = true
+	_blast_running = true
+	_update_blast_timer_label()
+
+	_level_start_ms = Time.get_ticks_msec()
+	_tap_count = 0
+	Analytics.track("level_start", _ev({"mode_blast": true}))
+
+	if bb.start_tutorial_if_needed():
+		_blast_running = false
+		bb.tutorial_done.connect(func(): _blast_running = true)
+		
+func _build_blast_timer_ui(vw: float) -> void:
+	if is_instance_valid(blast_timer_panel):
+		return
+	var pw := 210.0
+	var ph := 54.0
+	blast_timer_panel = Panel.new()
+	blast_timer_panel.size = Vector2(pw, ph)
+	blast_timer_panel.position = Vector2((vw - pw) / 2.0, tray_top_y + 2.0)
+	blast_timer_panel.pivot_offset = Vector2(pw / 2.0, ph / 2.0)
+	blast_timer_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb = StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0.55)
+	sb.set_corner_radius_all(int(ph / 2.0))
+	sb.set_border_width_all(3)
+	sb.border_color = Color(1, 1, 1, 0.35)
+	blast_timer_panel.add_theme_stylebox_override("panel", sb)
+	add_child(blast_timer_panel)
+
+	blast_timer_label = Label.new()
+	blast_timer_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	blast_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	blast_timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	blast_timer_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var f: Font = _load_daily_win_font()
+	if f:
+		blast_timer_label.add_theme_font_override("font", f)
+	blast_timer_label.add_theme_font_size_override("font_size", 34)
+	blast_timer_label.add_theme_color_override("font_color", Color(1, 1, 1))
+	blast_timer_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.5))
+	blast_timer_label.add_theme_constant_override("outline_size", 4)
+	blast_timer_panel.add_child(blast_timer_label)
+
+
+func _update_blast_timer_label() -> void:
+	if not is_instance_valid(blast_timer_label):
+		return
+	var s := int(ceil(maxf(_blast_time_left, 0.0)))
+	blast_timer_label.text = "⏱ %d:%02d" % [s / 60, s % 60]
+	var low := _blast_time_left <= 10.0
+	blast_timer_label.add_theme_color_override("font_color", Color(1, 0.3, 0.3) if low else Color(1, 1, 1))
+
+
+func _process(delta: float) -> void:
+	if not _blast_running:
+		return
+	_blast_time_left -= delta
+
+	# 1:30 ho gaya -> naye tiles band
+	if _blast_refill_on and _blast_time_left <= _blast_total_time - _blast_refill_sec:
+		_blast_refill_on = false
+		if is_instance_valid(blast_board):
+			blast_board.set_refill(false)
+		_show_toast("No more new tiles - clear the board!")
+
+	if _blast_time_left <= 0.0:
+		_blast_time_left = 0.0
+		_blast_running = false
+		_update_blast_timer_label()
+		if is_instance_valid(blast_board):
+			blast_board.freeze()
+		_show_game_over()
+		return
+	_update_blast_timer_label()
+
+
+func _on_blast_cleared() -> void:
+	_blast_running = false
+	_show_level_complete()
 	
+func _notification(what):
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_go_back()
+
+func _go_back() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	_blast_running = false
+	Analytics.track("level_quit", _ev({"seconds": _elapsed_sec(), "taps": _tap_count}))
+	GameData.is_daily_challenge = false
+	AdManager.hide_level_banner()
+	GameData.goto_scene("res://scenes/MainMenu.tscn")
+	#AdManager.show_interstitial("sub", func():
+		#if is_instance_valid(self):
+			#GameData.goto_scene("res://scenes/MainMenu.tscn")
+	#)
+	
+func _start_ad_wait(unit: String, btn: Control) -> void:
+	if not _ad_loaders.has(unit):
+		_ad_loaders[unit] = []
+	for h in _ad_loaders[unit]:
+		if is_instance_valid(h) and h.get_parent() == btn:
+			return   # is button par loader pehle se chal raha hai
+	var holder := _show_btn_loader(btn)
+	if holder != null:
+		_ad_loaders[unit].append(holder)
+	AdManager.want_rewarded(unit)
+	_show_toast("Loading ad... check your internet")
+
+# Ad load ho gaya: us unit ke saare loader hata do.
+func _on_ad_ready(unit: String) -> void:
+	_refresh_counters()   # <- NEW
+	if not _ad_loaders.has(unit):
+		return
+	for h in _ad_loaders[unit]:
+		if is_instance_valid(h):
+			h.queue_free()
+	_ad_loaders.erase(unit)
+	_show_toast("Ad ready! Tap again")
+
 func _fade_in():
 	modulate.a = 0.0
 	var t = create_tween()
 	t.tween_property(self, "modulate:a", 1.0, 0.25)
 
-const BG_DIM_ALPHA := 0.0   # 0 = art as is; raise (e.g. 0.25) to darken it behind the tiles
+
+# ---------------------------------------------------------------
+# GAME BACKGROUND
+# Har tileset ko same system milta hai: dark gradient + glow +
+# waves/stars/boxes/dots. Sirf colors tileset ke hisaab se badalte hain.
+# ---------------------------------------------------------------
+
+# Jo tileset actually use ho raha hai (unfinished tileset default art use karta hai,
+# isliye uska background bhi default/green hi rahega).
+func _active_tileset_id() -> String:
+	var id := str(GameData.selected_tileset)
+	if id != "default" and not GameData.is_tileset_ready(id):
+		return "default"
+	return id
 
 func _add_game_background():
-	var path = GameData.get_game_background_path()
-	if not ResourceLoader.exists(path):
-		UiKit.add_image_background(self, Color(0.04, 0.08, 0.16))   # old fallback
-		return
-	var bg = TextureRect.new()
-	bg.texture = load(path)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
-	if BG_DIM_ALPHA > 0.0:
-		var dim = ColorRect.new()
-		dim.color = Color(0.03, 0.07, 0.14, BG_DIM_ALPHA)
-		dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-		dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(dim)
-
-
+	var id := _active_tileset_id()
+	var path: String = TILESET_BG_IMAGES.get(id, DEFAULT_BG_IMAGE)
+	if ResourceLoader.exists(path):
+		var bg = TextureRect.new()
+		bg.texture = load(path)
+		bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(bg)
+	else:
+		var base = ColorRect.new()
+		base.color = FALLBACK_BG_COLOR
+		base.set_anchors_preset(Control.PRESET_FULL_RECT)
+		base.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(base)
+		
 func _exit_tree() -> void:
 	# FIX: leaving this screen by ANY route (back button, phone back gesture,
 	# HOME, scene change) must clear the daily-challenge flag, otherwise the
@@ -265,7 +550,10 @@ func _make_wisdom_pill(pos: Vector2, pill_w: float, pill_h: float, icon_sz: floa
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.add_child(icon)
 
-	
+const HDR_PILL_W := 150.0   # coin + wisdom pill ki width. Aur chhoti: 140, badi: 165
+const TRAY_SIDE_MARGIN := 4.0     # screen ke left/right ka gap (pehle 8). Kam = slots bade
+const TRAY_GAP_PHONE := 3.0       # phone par slots ke beech ka gap (pehle 6)
+const TRAY_PAD_PHONE := 3.0       # phone par tray ke andar ka padding (pehle 6)
 func _build_ui():
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_add_game_background()
@@ -281,14 +569,10 @@ func _build_ui():
 	else:
 		back_btn = UiKit.make_plate_button("<", Vector2(20, UiKit.HEADER_TOP), hdr_btn_sz, "res://images/tiles/back.png", UiKit.PLATE_ICON_FRAC)
 	# FIX: reset the daily-challenge flag when going back to the menu.
-	back_btn.pressed.connect(func():
-		Analytics.track("level_quit", _ev({"seconds": _elapsed_sec(), "taps": _tap_count}))
-		GameData.is_daily_challenge = false
-		GameData.goto_scene("res://scenes/MainMenu.tscn")
-	)
+	back_btn.pressed.connect(_go_back)
 	add_child(back_btn)
 	var pill_h = 76.0
-	var pill_w = 176.0
+	var pill_w = HDR_PILL_W
 	var coin_sz = 80.0
 	var coin_overlap = 22.0   # how far the coin sticks out left of the pill (smaller = coin sits further inside)
 	var pill_pos = Vector2(vw - 20 - pill_w, UiKit.HEADER_TOP + (hdr_btn_sz - pill_h) / 2.0)
@@ -296,7 +580,8 @@ func _build_ui():
 	coin_panel = Control.new()
 	coin_panel.position = pill_pos
 	coin_panel.size = Vector2(pill_w, pill_h)
-	coin_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	coin_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	#coin_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(coin_panel)
 
 	var pill_bg = TextureRect.new()
@@ -329,12 +614,32 @@ func _build_ui():
 	coin_icon.position = Vector2(-coin_overlap, (pill_h - coin_sz) / 2.0)
 	coin_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	coin_panel.add_child(coin_icon)
+	
+	var coin_btn := Button.new()
+	coin_btn.flat = true
+	coin_btn.focus_mode = Control.FOCUS_NONE
+	coin_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	coin_btn.position = Vector2(-coin_overlap, 0)
+	coin_btn.size = Vector2(pill_w + coin_overlap, pill_h)
+	coin_btn.pressed.connect(func():
+		if _leaving:
+			return
+		_leaving = true
+		_blast_running = false
+		Analytics.track("coin_pill_click", _ev())
+		# Shop se back karne par yahin (GameScreen) wapas aana hai
+		GameData.shop_return_scene = scene_file_path
+		GameData.shop_return_daily_date = GameData.daily_challenge_date if GameData.is_daily_challenge else ""
+		GameData.is_daily_challenge = false
+		AdManager.hide_level_banner()
+		GameData.save_game()
+		GameData.goto_scene("res://scenes/ShopScreen.tscn")
+	)
+	coin_panel.add_child(coin_btn)
+	UiKit.add_press_bounce(coin_btn)
 
-	# Hidden until the player has COIN_SHOW_MIN coins (no pop animation on first build).
 	coin_panel.visible = _should_show_coins()
 
-	# Wisdom pill - header ke beech me. Hidden until wisdom >= WISDOM_SHOW_MIN
-	# (no pop animation on first build).
 	var wis_pos = Vector2((vw - pill_w) / 2.0, pill_pos.y)
 	_make_wisdom_pill(wis_pos, pill_w, pill_h, coin_sz, coin_overlap)
 	wisdom_panel.visible = _should_show_wisdom()
@@ -352,14 +657,14 @@ func _build_ui():
 	level_title_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.35))
 	level_title_label.add_theme_constant_override("outline_size", 4)
 	add_child(level_title_label)
-	
-	var btn_size = clampf(vw * 0.165, 94.0, 128.0)
+
+		# iPad par chhota: max 128 -> 96. (Phone par vw*0.165 pehle hi ~94-128 aata hai)
+	var is_tablet: bool = vw >= 700.0
+	var btn_size = clampf(vw * 0.165, 94.0, 96.0 if is_tablet else 128.0)
 	var bottom_pad = max(vh * 0.10, 190.0)
 	var btn_y = vh - bottom_pad - btn_size
-	var btn_spacing = clampf(vw * 0.085, 36.0, 80.0)
+	var btn_spacing = clampf(vw * 0.085, 36.0, 60.0 if is_tablet else 80.0)
 
-	# Daily Challenge title stays at the TOP (same spot as the level title),
-	# just smaller and in the bold font.
 	if GameData.is_daily_challenge:
 		var title_font: Font = _load_daily_win_font()   # Baloo Bhai 2 Bold
 		if title_font:
@@ -367,9 +672,9 @@ func _build_ui():
 		level_title_label.add_theme_font_size_override("font_size", 28)   # smaller: try 24
 		level_title_label.add_theme_constant_override("outline_size", 5)
 
-	var tray_pad = 6.0
-	var slot_gap = 6.0
-	var tray_max_w = min(vw - 16.0, 760.0)
+	var tray_pad = TRAY_PAD_PHONE if not is_tablet else 6.0
+	var slot_gap = TRAY_GAP_PHONE if not is_tablet else 6.0
+	var tray_max_w = min(vw - TRAY_SIDE_MARGIN * 2.0, 620.0)
 	var slot_size = floor((tray_max_w - 2 * tray_pad - (TRAY_SIZE - 1) * slot_gap) / TRAY_SIZE)
 	tray_slot_size = slot_size
 	var tray_inner_w = TRAY_SIZE * slot_size + (TRAY_SIZE - 1) * slot_gap
@@ -444,6 +749,7 @@ func _build_ui():
 	var undo_btn = UiKit.make_image_button(Vector2(bstart_x, btn_y), btn_size, "res://images/backgrounds/back.png", "UNDO")
 	undo_btn.pressed.connect(_on_undo_pressed)
 	add_child(undo_btn)
+	undo_btn_node = undo_btn
 	undo_label = CountBadge.make(undo_btn, GameData.undo_count)
 	_apply_power_lock(undo_btn, undo_label, UNDO_UNLOCK_LEVEL)
 
@@ -457,6 +763,7 @@ func _build_ui():
 	var shuffle_btn = UiKit.make_image_button(Vector2(bstart_x + 2 * (btn_size + btn_spacing), btn_y), btn_size, "res://images/backgrounds/suffle.png", "MIX")
 	shuffle_btn.pressed.connect(_on_shuffle_pressed)
 	add_child(shuffle_btn)
+	shuffle_btn_node = shuffle_btn
 	shuffle_label = CountBadge.make(shuffle_btn, GameData.shuffle_count)
 	_apply_power_lock(shuffle_btn, shuffle_label, SHUFFLE_UNLOCK_LEVEL)
 
@@ -477,7 +784,7 @@ func _build_ui():
 	overlay_layer = Control.new()
 	overlay_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	overlay_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	
+
 	overlay_layer.z_index = 4080
 	add_child(overlay_layer)
 
@@ -597,7 +904,7 @@ func _get_daily_layout() -> Dictionary:
 	if date_str != "":
 		day_index = int(Time.get_unix_time_from_datetime_string(date_str + " 00:00:00") / 86400.0)
 	var shape_id = LEVEL_SHAPES[day_index % LEVEL_SHAPES.size()]
-	
+
 	return LevelShapes.layout_for_shape(shape_id, 48, 4)
 
 func _compute_tile_aspect() -> float:
@@ -609,15 +916,15 @@ func _compute_tile_aspect() -> float:
 		var path = str(s.get("image", ""))
 		if url != "":
 			tex = RemoteAssets.get_cached_texture(url)
-		elif path != "" and ResourceLoader.exists(path):
-			tex = load(path)
+		elif path != "" and GameData.tile_source_exists(path):
+			tex = GameData.load_tile_texture(path)
 		if tex != null and tex.get_width() > 0:
 			total += float(tex.get_height()) / float(tex.get_width())
 			n += 1
 	if n == 0:
 		return 1.0
 	return clampf(total / n, 0.8, 1.4)
-	
+
 var _content_frac_cache: Rect2 = Rect2()
 var _content_frac_ready := false
 func _tile_content_frac() -> Rect2:
@@ -630,8 +937,8 @@ func _tile_content_frac() -> Rect2:
 		var path = str(s.get("image", ""))
 		if url != "":
 			tex = RemoteAssets.get_cached_texture(url)
-		elif path != "" and ResourceLoader.exists(path):
-			tex = load(path)
+		elif path != "" and GameData.tile_source_exists(path):
+			tex = GameData.load_tile_texture(path)
 		if tex == null or tex.get_width() <= 0:
 			continue
 		var img: Image = tex.get_image()
@@ -677,8 +984,38 @@ func _fit_tray(tile_w: float, tile_h: float, content: Rect2 = Rect2(0, 0, 1, 1))
 	board_container.size.y = max(300.0, board_bottom_y - board_top)
 
 const SOLVABLE_DEALING := true
+const TILE_FLY_DUR := 0.45       # ek tile ko apni jagah pahunchne me kitna time
+const TILE_FLY_STAGGER := 0.012  # ek ke baad doosri tile kitni der me shuru ho
+var _intro_busy := false         # animation ke dauran tap block
+
+# ---- Long press zoom + light dots ----
+const LP_HOLD_SEC := 0.30          # kitni der dabane par zoom ho
+const LP_ZOOM := 1.28              # zoom kitna (1.0 = koi zoom nahi)
+const LP_MOVE_TOLERANCE := 18.0    # itna hilne par long press cancel
+const DOT_COLORS := [Color(1, 1, 1), Color(1.0, 0.6, 0.9), Color(0.8, 0.6, 1.0), Color(1.0, 0.95, 0.6), Color(0.6, 0.9, 1.0)]
+
+
+# ---- Level complete "Clear!" celebration ----
+const CLEAR_TEXT := "Clear!"
+const CLEAR_SHOW_SEC := 1.2        # animation kitni der dikhe, phir aage badho
+const CLEAR_TEXT_FILL := Color("#FFB21E")
+const CLEAR_TEXT_OUTLINE := Color("#7A3A00")
+const CLEAR_COLORS := [Color("#2BFF7A"), Color("#38D9FF"), Color("#FFE933"), Color("#FF8A1E"), Color("#FF6FA8")]
+var _cube_tex: Texture2D = null
+
+var _lp_tile = null
+var _lp_start := Vector2.ZERO
+var _lp_active := false
+var _lp_token := 0
+var _lp_orig_z := 0
+var _lp_orig_scale := Vector2.ONE
+var _lp_orig_pivot := Vector2.ZERO
+var _lp_fx: CPUParticles2D = null
+var _lp_block_until_ms := 0
+var _dot_tex: Texture2D = null
 
 func generate_level():
+	_lp_end(false)
 	for c in board_tiles:
 		if is_instance_valid(c):
 			c.queue_free()
@@ -711,7 +1048,7 @@ func generate_level():
 	else:
 		positions = positions.duplicate()
 	var total = positions.size()
-	
+
 	positions.sort_custom(func(a, b):
 		if a["layer"] != b["layer"]:
 			return a["layer"] < b["layer"]
@@ -721,7 +1058,8 @@ func generate_level():
 
 	var bag = []
 	if SOLVABLE_DEALING:
-		bag = LevelShapes.deal_types(positions, SYMBOLS.size(), randi())
+		var mix = 3 if GameData.is_daily_challenge else LevelShapes.mix_for_level(GameData.level)
+		bag = LevelShapes.deal_types(positions, SYMBOLS.size(), randi(), mix)
 	else:
 		var triples = total / 3
 		for i in range(triples):
@@ -754,18 +1092,26 @@ func generate_level():
 	var row_span = float(max_row - min_row)
 
 	# FIXED tile size: har level me bilkul same, kabhi chhoti/badi nahi hogi
-	var eff_w = clampf(avail_w * TILE_W_FRAC, TILE_W_MIN, TILE_W_MAX)
+		# AUTO-FIT tile size: pehle normal size, fir board ke hisaab se chhota.
+	var w_max = TILE_W_MAX_TABLET if avail_w >= 700.0 else TILE_W_MAX
+	var eff_w = clampf(avail_w * TILE_W_FRAC, TILE_W_MIN, w_max)
+
+	# Overlap (step) ki minimum limit ke saath board ki max size:
+	#   board_w = col_span * (w * step) + w   -> w ke hisaab se solve
+	var min_step := OVERLAP_MIN_STEP
+	var fit_w_by_width = avail_w / (col_span * min_step + 1.0)
+	var fit_w_by_height = avail_h / (row_span * min_step * tile_aspect + tile_aspect)
+	eff_w = minf(eff_w, minf(fit_w_by_width, fit_w_by_height))
+	eff_w = maxf(eff_w, TILE_W_FLOOR)
 	var eff_h = eff_w * tile_aspect
 
 	# Normal gap (koi overlap nahi)
 	var eff_sx = eff_w * SPACING_X
 	var eff_sy = eff_h * SPACING_Y
 
-	# Level width me fit nahi hota -> columns ke beech ka step kam karo (overlap)
+	# Fir bhi fit na ho to step kam karo (overlap)
 	if col_span > 0.0 and col_span * eff_sx + eff_w > avail_w:
 		eff_sx = maxf((avail_w - eff_w) / col_span, eff_w * OVERLAP_MIN_STEP)
-
-	# Level height me fit nahi hota -> rows ke beech ka step kam karo (overlap)
 	if row_span > 0.0 and row_span * eff_sy + eff_h > avail_h:
 		eff_sy = maxf((avail_h - eff_h) / row_span, eff_h * OVERLAP_MIN_STEP)
 
@@ -790,9 +1136,23 @@ func generate_level():
 		tile.original_position = Vector2(px, py)
 		tile.z_index = int(p["layer"] * 100 + i)
 		tile.tapped.connect(_on_tile_tapped)
-		tile.play_spawn(i * 0.008)
 		board_tiles.append(tile)
 
+		# --- fly-in: board ke neeche se apni position par ---
+		var fly_from = Vector2(board_container.size.x / 2.0 - eff_w / 2.0, -board_container.position.y - eff_h * 2.0)
+		var d = i * TILE_FLY_STAGGER
+		tile.position = fly_from
+		tile.visible = false
+		var tw = tile.create_tween()
+		tw.tween_callback(func():
+			if is_instance_valid(tile):
+				tile.visible = true
+		).set_delay(d)
+		tw.parallel().tween_property(tile, "position", Vector2(px, py), TILE_FLY_DUR).set_delay(d).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+	_intro_busy = true
+	var intro_total = positions.size() * TILE_FLY_STAGGER + TILE_FLY_DUR + 0.05
+	get_tree().create_timer(intro_total).timeout.connect(func(): _intro_busy = false)
 	update_locks()
 	progression_fill = 0
 	level_points_earned = 0
@@ -842,12 +1202,9 @@ func update_locks():
 
 
 func _refresh_counters():
-	if undo_label:
-		undo_label.text = str(GameData.undo_count)
-	if hint_label:
-		hint_label.text = str(GameData.hint_count)
-	if shuffle_label:
-		shuffle_label.text = str(GameData.shuffle_count)
+	_set_power_badge(undo_label, GameData.undo_count, "sub_show_back_reward")
+	_set_power_badge(hint_label, GameData.hint_count, "sub_show_magic_reward")
+	_set_power_badge(shuffle_label, GameData.shuffle_count, "sub_show_shuffle_reward")
 	if coins_label:
 		coins_label.text = _format_coins(GameData.coins)
 	if wisdom_label:
@@ -855,6 +1212,24 @@ func _refresh_counters():
 	_update_coin_visibility()
 	_update_wisdom_visibility()
 
+
+# Count 0 ho, coins kam hon (< POWERUP_COST_COINS) aur us powerup ka ad flag ON ho
+# to red badge me "0" ki jagah "AD" dikhao. Warna normal number.
+# Count 0 ho aur us powerup ka ad flag ON ho to red badge me "0" ki jagah "AD" dikhao.
+# Warna normal number.
+func _set_power_badge(lbl: Label, count: int, reward_flag_key: String) -> void:
+	if lbl == null or not is_instance_valid(lbl):
+		return
+	if not lbl.has_meta("base_fs"):
+		lbl.set_meta("base_fs", lbl.get_theme_font_size("font_size"))
+	var base_fs: int = lbl.get_meta("base_fs")
+	var show_ad := count <= 0 and RemoteConfig.get_flag(reward_flag_key)
+	if show_ad:
+		lbl.text = "AD"
+		lbl.add_theme_font_size_override("font_size", int(base_fs * 0.7))   # "AD" chhote badge me fit ho
+	else:
+		lbl.text = str(count)
+		lbl.add_theme_font_size_override("font_size", base_fs)
 
 func _update_progression():
 	for i in range(progression_squares.size()):
@@ -897,11 +1272,204 @@ func _show_toast(msg: String):
 # Core match-3 logic
 # ---------------------------------------------------------------
 
+# ---------------------------------------------------------------
+# Long press: tile zoom + peeche light dots
+# ---------------------------------------------------------------
+func _input(event: InputEvent) -> void:
+	if _intro_busy or _leaving:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_lp_begin(event.position)
+		else:
+			_lp_end()
+	elif event is InputEventMouseMotion and _lp_tile != null and not _lp_active:
+		if event.position.distance_to(_lp_start) > LP_MOVE_TOLERANCE:
+			_lp_end(false)
+
+
+func _popup_open() -> bool:
+	for c in overlay_layer.get_children():
+		if c is ColorRect:
+			return true
+	return false
+
+
+func _lp_begin(pos: Vector2) -> void:
+	_lp_end(false)
+	if _popup_open():
+		return
+	var best = null
+	for t in board_tiles:
+		if not is_instance_valid(t) or t.in_tray:
+			continue
+		if t.get_global_rect().has_point(pos):
+			if best == null or t.z_index > best.z_index:
+				best = t
+	if best == null:
+		return
+	_lp_tile = best
+	_lp_start = pos
+	_lp_token += 1
+	var tk := _lp_token
+	get_tree().create_timer(LP_HOLD_SEC).timeout.connect(func():
+		if tk == _lp_token and _lp_tile != null:
+			_lp_activate()
+	)
+
+
+func _lp_activate() -> void:
+	var t = _lp_tile
+	if t == null or not is_instance_valid(t):
+		return
+	_lp_active = true
+	_lp_orig_z = t.z_index
+	_lp_orig_scale = t.scale
+	_lp_orig_pivot = t.pivot_offset
+	t.pivot_offset = t.size / 2.0
+	t.z_index = 499
+	var tw = t.create_tween()
+	tw.tween_property(t, "scale", _lp_orig_scale * LP_ZOOM, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+	# peeche ghoomte hue light dots
+	_lp_fx = _make_dots(false, 14, t.size.x * 0.42, true)
+	t.add_child(_lp_fx)
+	_lp_fx.show_behind_parent = true
+	_lp_fx.position = t.size / 2.0
+	_lp_fx.emitting = true
+
+
+func _lp_end(block: bool = true) -> void:
+	_lp_token += 1
+	var t = _lp_tile
+	var was_active := _lp_active
+	_lp_tile = null
+	_lp_active = false
+
+	if is_instance_valid(_lp_fx):
+		var fx = _lp_fx
+		fx.emitting = false
+		get_tree().create_timer(1.2).timeout.connect(func():
+			if is_instance_valid(fx):
+				fx.queue_free()
+		)
+	_lp_fx = null
+
+	if was_active and is_instance_valid(t):
+		if block:
+			# long press ke baad chhodne par tile tray me na chali jaye
+			_lp_block_until_ms = Time.get_ticks_msec() + 250
+		var oz := _lp_orig_z
+		var op := _lp_orig_pivot
+		var tw = t.create_tween()
+		tw.tween_property(t, "scale", _lp_orig_scale, 0.10)
+		tw.tween_callback(func():
+			if is_instance_valid(t):
+				t.z_index = oz
+				t.pivot_offset = op
+		)
+
+
+# ---------------------------------------------------------------
+# Light dots (round glow bubbles)
+# ---------------------------------------------------------------
+func _get_dot_tex() -> Texture2D:
+	if _dot_tex != null:
+		return _dot_tex
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.55), Color(1, 1, 1, 0)])
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.5, 0.0)
+	gt.width = 32
+	gt.height = 32
+	_dot_tex = gt
+	return _dot_tex
+
+
+func _make_dots(one_shot: bool, amount: int, radius: float, local: bool) -> CPUParticles2D:
+	var p := CPUParticles2D.new()
+	p.texture = _get_dot_tex()
+	p.amount = (amount / 2) if Tile.LOW_END else amount
+	p.lifetime = 0.9
+	p.one_shot = one_shot
+	p.explosiveness = 0.85 if one_shot else 0.0
+	p.local_coords = local
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE_SURFACE
+	p.emission_sphere_radius = maxf(radius, 4.0)
+	p.direction = Vector2(0, -1)
+	p.spread = 180.0
+	p.gravity = Vector2.ZERO
+	p.initial_velocity_min = 10.0
+	p.initial_velocity_max = 30.0
+	p.radial_accel_min = 15.0
+	p.radial_accel_max = 35.0
+	p.scale_amount_min = 0.25
+	p.scale_amount_max = 0.6
+	# fade in -> fade out
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+	p.color_ramp = fade
+	# har dot ka random halka rang
+	var cols := Gradient.new()
+	var offs := PackedFloat32Array()
+	var arr := PackedColorArray()
+	for i in range(DOT_COLORS.size()):
+		offs.append(float(i) / float(maxi(DOT_COLORS.size() - 1, 1)))
+		arr.append(DOT_COLORS[i])
+	cols.offsets = offs
+	cols.colors = arr
+	p.color_initial_ramp = cols
+	return p
+
+
+# Tile tray ki taraf ja rahi ho tab peeche dots ka trail
+func _tile_trail(tile) -> void:
+	var fx := _make_dots(false, 10, tile.size.x * 0.25, false)
+	tile.add_child(fx)
+	fx.show_behind_parent = true
+	fx.position = tile.size / 2.0
+	fx.emitting = true
+	get_tree().create_timer(TRAY_MOVE_DURATION).timeout.connect(func():
+		if is_instance_valid(fx):
+			fx.emitting = false
+			get_tree().create_timer(1.2).timeout.connect(func():
+				if is_instance_valid(fx):
+					fx.queue_free()
+			)
+	)
+
+
+# Tile slot me pahunche to dots ka burst (tile ke peeche, slot ke upar)
+func _tray_burst(tile) -> void:
+	var idx = tray_order.find(tile)
+	if idx < 0 or idx >= tray_slot_panels.size():
+		return
+	var panel: Panel = tray_slot_panels[idx]
+	var fx := _make_dots(true, 14, panel.size.x * 0.35, true)
+	fx.z_index = 450
+	tray_container.add_child(fx)
+	fx.position = panel.position + panel.size / 2.0
+	fx.emitting = true
+	get_tree().create_timer(fx.lifetime + 0.3).timeout.connect(func():
+		if is_instance_valid(fx):
+			fx.queue_free()
+	)
+	
 func _on_tile_tapped(tile):
+	if _intro_busy:
+		return
+	if Time.get_ticks_msec() < _lp_block_until_ms:
+		return
 	if tile.locked or tile.in_tray:
 		return
-	tile.hide_hint_glow()   # <-- yeh add karo
+	tile.hide_hint_glow()
 	SoundManager.vibrate(40)
+	SoundManager.play_tap()
 	_tap_count += 1
 	if tray_order.size() >= TRAY_SIZE:
 		Analytics.track("tray_full", _ev())
@@ -918,12 +1486,15 @@ func _on_tile_tapped(tile):
 	tray_container.add_child(tile)
 	tile.global_position = g
 	tile.play_resize(tray_tile_w, TRAY_MOVE_DURATION)
-
+	_tile_trail(tile)
+	get_tree().create_timer(TRAY_MOVE_DURATION).timeout.connect(func():
+		if is_instance_valid(tile) and tile.in_tray:
+			_tray_burst(tile)
+	)
 	tray_history.append(tile)
 	_insert_into_tray(tile)
 	_relayout_tray(TRAY_MOVE_DURATION)
 	get_tree().create_timer(TRAY_MOVE_DURATION).timeout.connect(func():
-		SoundManager.play_block()
 		_after_tray_move()
 	)
 	update_locks()
@@ -960,7 +1531,6 @@ func _set_tray_slot_filled(idx: int, filled: bool):
 		return
 	panel.add_theme_stylebox_override("panel", panel.get_meta("sb_filled") if filled else panel.get_meta("sb_empty"))
 
-
 func _check_matches():
 	var counts = {}
 	for t in tray_slots:
@@ -982,10 +1552,10 @@ func _check_matches():
 					_set_tray_slot_filled(idx, false)
 				tray_order.erase(t)
 				tray_history.erase(t)
-				
+
 				if is_instance_valid(t):
 					t.play_match_pulse()
-					
+
 			_refresh_counters()
 			progression_fill = min(progression_fill + 1, progression_squares.size())
 			_update_progression()
@@ -1001,7 +1571,11 @@ func _check_matches():
 			)
 			var shatter_total = settle_delay + Tile.MATCH_BURST_DURATION + Tile.MATCH_ANIM_DURATION + 0.2
 			get_tree().create_timer(settle_delay + 0.05).timeout.connect(_compact_tray)
-			get_tree().create_timer(shatter_total).timeout.connect(_check_win)
+			_active_matches += 1
+			get_tree().create_timer(shatter_total).timeout.connect(func():
+				_active_matches = maxi(0, _active_matches - 1)
+				_check_win()
+			)
 			get_tree().create_timer(shatter_total).timeout.connect(SoundManager.stop_success)
 			return
 
@@ -1018,21 +1592,18 @@ func _register_fast_match():
 
 	_fast_match_streak += 1
 
-	var tier: String
-	if _fast_match_streak >= 3:
+	var tier := ""
+	if _fast_match_streak >= PRAISE_CONGRATS_STREAK:
 		tier = "congratulation"
-	elif _fast_match_streak == 2:
+	elif _fast_match_streak >= PRAISE_AMAZING_STREAK:
 		tier = "amazing"
-	else:
+	elif _fast_match_streak >= PRAISE_GREAT_STREAK:
 		tier = "great"
-	_show_praise(tier)
+	if tier != "":
+		_show_praise(tier)
 	if _fast_match_streak >= BIRD_MIN_STREAK:
 		_play_bird_fly_by()
 
-
-# Praise (great / amazing / congratulation): plays the matching sprite
-# sheet once (the Lottie already has its own pop-in + confetti), holds the
-# last frame for a moment, then fades out.
 func _show_praise(tier: String):
 	var cfg: Dictionary = PRAISE_SHEETS.get(tier, {})
 	if cfg.is_empty() or not is_instance_valid(praise_rect):
@@ -1079,7 +1650,6 @@ func _show_praise(tier: String):
 	if tier == "congratulation":
 		_play_confetti_burst()
 
-	# Frame stepping through the sheet.
 	var show_frame = func(f: float):
 		var i = clampi(int(f), 0, frames - 1)
 		atlas.region = Rect2((i % cols) * fw, (i / cols) * fh, fw, fh)
@@ -1135,7 +1705,6 @@ func _confetti_gradient() -> Gradient:
 	])
 	g.offsets = PackedFloat32Array([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
 	return g
-
 
 # ---------------------------------------------------------------
 # Sparrow fly-by: plays the whole newsparrow sheet once (fly in ->
@@ -1212,6 +1781,8 @@ func _compact_tray():
 
 
 func _check_win():
+	if _active_matches > 0:
+		return
 	if board_tiles.is_empty():
 		var tray_empty = true
 		for t in tray_slots:
@@ -1284,60 +1855,256 @@ func _apply_power_lock(btn: Button, badge_label: Label, unlock_level: int):
 	btn.add_child(caption)
 
 # ---------------------------------------------------------------
-# Powerup "out of free uses" flow.
-# When a player's free back/magic(hint)/shuffle count hits 0, they can
-# get ONE more use by either:
-#   1) spending POWERUP_COST_COINS coins (if they have enough), or
-#   2) watching a rewarded ad - gated per-powerup by RemoteConfig's
-#      xxx_reward_flag, using xxx_reward_id as the ad unit (see
-#      AdManager.show_rewarded). If that flag is 0 (ads off) and they
-#      don't have enough coins, they're simply out.
-# `grant` is only called once a use has actually been earned; each
-# _on_xxx_pressed() below passes a grant callback that bumps its own
-# GameData counter by 1 and re-runs itself so the normal path plays out.
-# ---------------------------------------------------------------
-const POWERUP_COST_COINS := 100
+const POWERUP_COST_COINS := 50
+var _pu_popup_open := false
+
 const HINT_GLOW_TIME := 0.9   # tiles kitni der chamkengi, phir tray me jayengi
 
-func _earn_more_powerup_uses(reward_flag_key: String, reward_id_key: String, grant: Callable) -> void:
-	if GameData.coins >= POWERUP_COST_COINS:
-		Analytics.track("powerup_earn", _ev({"powerup": reward_flag_key, "method": "coins"}))
+# Button ke upar ghoomta hua loader (sirf tab dikhta hai jab ad abhi ready nahi hai).
+func _show_btn_loader(btn: Control) -> Control:
+	if btn == null or not is_instance_valid(btn):
+		return null
+	var holder := Control.new()
+	holder.size = btn.size
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var dim := Panel.new()
+	dim.size = btn.size
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0.5)
+	sb.set_corner_radius_all(int(btn.size.x / 2.0))
+	dim.add_theme_stylebox_override("panel", sb)
+	holder.add_child(dim)
+	var ring := Line2D.new()
+	ring.width = 6.0
+	ring.default_color = Color(1, 1, 1)
+	ring.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	ring.end_cap_mode = Line2D.LINE_CAP_ROUND
+	var r := btn.size.x * 0.22
+	for i in range(25):
+		var a := float(i) / 24.0 * PI * 1.5
+		ring.add_point(Vector2(cos(a), sin(a)) * r)
+	ring.position = btn.size / 2.0
+	holder.add_child(ring)
+	var tw := ring.create_tween().set_loops()
+	tw.tween_property(ring, "rotation", TAU, 0.8).from(0.0)
+	btn.add_child(holder)
+	return holder
+
+
+func _earn_more_powerup_uses(reward_flag_key: String, reward_id_key: String, grant: Callable, btn: Control = null) -> void:
+	if _pu_popup_open or _ad_busy:
+		return
+	var ad_available: bool = RemoteConfig.get_flag(reward_flag_key)
+	_show_powerup_popup(reward_flag_key, reward_id_key, grant, btn, ad_available)
+func _run_powerup_ad(reward_flag_key: String, reward_id_key: String, grant: Callable, btn: Control) -> void:
+	if _ad_busy:
+		return
+	var ad_id := RemoteConfig.get_id(reward_id_key)
+	if not AdManager.is_rewarded_ready(ad_id):
+		_start_ad_wait(ad_id, btn)
+		return
+	_ad_busy = true
+	Analytics.track("powerup_earn", _ev({"powerup": reward_flag_key, "method": "ad_request"}))
+	AdManager.show_rewarded(ad_id, func(earned):
+		_ad_busy = false
+		if earned:
+			Analytics.track("powerup_earn", _ev({"powerup": reward_flag_key, "method": "ad_earned"}))
+			grant.call()
+		else:
+			_show_toast("Watch the full ad to earn one more use")
+	)
+
+
+func _pu_style_button(b: Button, color: Color, border: Color, fs: int) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(28)
+	sb.set_border_width_all(3)
+	sb.border_color = border
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		b.add_theme_stylebox_override(state, sb)
+	b.add_theme_font_size_override("font_size", fs)
+	b.add_theme_color_override("font_color", Color(1, 1, 1))
+	b.focus_mode = Control.FOCUS_NONE
+
+
+func _pu_btn_h(path: String, bw: float) -> float:
+	var tex = _go_tex(path)
+	if tex != null and tex.get_width() > 0:
+		return clampf(bw * float(tex.get_height()) / float(tex.get_width()), 64.0, 120.0)
+	return 76.0
+
+
+func _show_powerup_popup(reward_flag_key: String, reward_id_key: String, grant: Callable, btn: Control, ad_available: bool) -> void:
+	_pu_popup_open = true
+	var vw = size.x
+	var vh = size.y
+	var font: Font = _load_daily_win_font()
+
+	var dim := ColorRect.new()          # ColorRect -> _popup_open() isse pakad lega
+	dim.color = Color(0, 0, 0, 0.65)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay_layer.add_child(dim)
+	dim.tree_exited.connect(func(): _pu_popup_open = false)
+
+	# ---------- sizes ----------
+	var pw := minf(vw - PU_SIDE_MARGIN * 2.0, PU_POPUP_MAX_W)
+
+	var header_tex = _go_tex(PU_HEADER_IMG)
+	var header_w := pw * PU_HEADER_W_FRAC
+	var header_h := header_w * 0.40
+	if header_tex != null and header_tex.get_width() > 0:
+		header_h = header_w * float(header_tex.get_height()) / float(header_tex.get_width())
+	var header_up := header_h * PU_HEADER_UP_FRAC
+	var top_pad := (header_h - header_up) + pw * 0.05
+
+	var bw := pw * PU_BTN_W_FRAC
+	var bx := (pw - bw) / 2.0
+	var gap := pw * 0.04
+
+	var ad_h := _pu_btn_h(PU_AD_BTN_IMG, bw)
+	var coin_h := _pu_btn_h(PU_COIN_BTN_IMG, bw)
+
+	var y := top_pad
+	var y_ad := y
+	if ad_available:
+		y += ad_h + gap
+	var y_coin := y
+	y += coin_h + gap * 0.8
+	var y_bal := y
+	var panel_h := y_bal + 30.0 + pw * 0.05
+
+	var total_h := panel_h + header_up
+	var fit := minf(1.0, (vh - 40.0) / total_h)
+	var center_y := (panel_h - header_up) / 2.0
+
+	# ---------- panel ----------
+	var panel := Panel.new()
+	panel.size = Vector2(pw, panel_h)
+	panel.position = Vector2((vw - pw) / 2.0, vh / 2.0 - center_y)
+	panel.pivot_offset = Vector2(pw / 2.0, center_y)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = PU_BG
+	psb.set_corner_radius_all(int(pw * 0.08))
+	panel.add_theme_stylebox_override("panel", psb)
+	panel.clip_contents = false
+	panel.scale = Vector2(fit * 0.7, fit * 0.7)
+	dim.add_child(panel)
+
+	# ---------- Watch (adsbg.png + play.png) ----------
+	if ad_available:
+		var ad_btn := _go_image_button(PU_AD_BTN_IMG, Vector2(bx, y_ad), Vector2(bw, ad_h), Color("#2FA84F"))
+		panel.add_child(ad_btn)
+		UiKit.add_press_bounce(ad_btn, 0.97)
+		var icon_tex = _go_tex(PU_PLAY_ICON)
+		var text_x := 0.0
+		var text_w := bw
+		if icon_tex != null:
+			var isz := ad_h * 0.52
+			var ic := TextureRect.new()
+			ic.texture = icon_tex
+			ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			ic.size = Vector2(isz, isz)
+			ic.position = Vector2(bw * 0.20, (ad_h - isz) / 2.0)
+			ad_btn.add_child(ic)
+			text_x = bw * 0.30
+			text_w = bw * 0.50
+		ad_btn.add_child(_go_label("Watch", Rect2(text_x, 0, text_w, ad_h), font, int(pw * 0.065), PU_GREEN_OUTLINE, maxi(3, int(pw * 0.011))))
+		ad_btn.pressed.connect(func():
+			Analytics.track("powerup_popup_choice", _ev({"powerup": reward_flag_key, "choice": "ad"}))
+			dim.queue_free()
+			_run_powerup_ad(reward_flag_key, reward_id_key, grant, btn)
+		)
+
+	# ---------- Coins (coinusebg.png) / coins kam ho to "Get Coins" ----------
+	var enough: bool = GameData.coins >= POWERUP_COST_COINS
+	var coin_btn := _go_image_button(PU_COIN_BTN_IMG, Vector2(bx, y_coin), Vector2(bw, coin_h), Color("#2B7BE4"))
+	panel.add_child(coin_btn)
+	UiKit.add_press_bounce(coin_btn, 0.97)
+	var coin_txt := ("Use %d coins" % POWERUP_COST_COINS) if enough else "Get Coins"
+	coin_btn.add_child(_go_label(coin_txt, Rect2(0, 0, bw, coin_h), font, int(pw * 0.065), PU_BLUE_OUTLINE, maxi(3, int(pw * 0.011))))
+	coin_btn.pressed.connect(func():
+		if GameData.coins < POWERUP_COST_COINS:
+			Analytics.track("powerup_popup_choice", _ev({"powerup": reward_flag_key, "choice": "shop"}))
+			dim.queue_free()
+			_open_shop_from_game()
+			return
+		Analytics.track("powerup_popup_choice", _ev({"powerup": reward_flag_key, "choice": "coins"}))
 		GameData.coins -= POWERUP_COST_COINS
 		GameData.save_game()
+		dim.queue_free()
 		_refresh_counters()
 		grant.call()
-		return
-	if RemoteConfig.get_flag(reward_flag_key):
-		var ad_id := RemoteConfig.get_id(reward_id_key)
-		_show_toast("Watch an ad for one more...")
-		Analytics.track("powerup_earn", _ev({"powerup": reward_flag_key, "method": "ad_request"}))
-		AdManager.show_rewarded(ad_id, func(earned):
-			if earned:
-				Analytics.track("powerup_earn", _ev({"powerup": reward_flag_key, "method": "ad_earned"}))
-				grant.call()
-			else:
-				_show_toast("Watch the full ad to earn one more use")
-		)
+	)
+
+	# ---------- "You have N coins" ----------
+	var bal := Label.new()
+	bal.text = "You have %d coins" % GameData.coins
+	bal.position = Vector2(0, y_bal)
+	bal.size = Vector2(pw, 30)
+	bal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bal.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	bal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bal.add_theme_font_size_override("font_size", 18)
+	bal.add_theme_color_override("font_color", PU_TEXT_BROWN)
+	bal.add_theme_constant_override("outline_size", 0)
+	panel.add_child(bal)
+
+	# ---------- header (gemmoreheader.png) - popup ke upar ----------
+	if header_tex != null:
+		var header := TextureRect.new()
+		header.texture = header_tex
+		header.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		header.stretch_mode = TextureRect.STRETCH_SCALE
+		header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		header.size = Vector2(header_w, header_h)
+		header.position = Vector2((pw - header_w) / 2.0, -header_up)
+		panel.add_child(header)
 	else:
-		Analytics.track("powerup_earn", _ev({"powerup": reward_flag_key, "method": "not_available"}))
-		_show_toast("Not enough coins!")
+		panel.add_child(_go_label("Get One More Use!", Rect2(0, 8, pw, 50), font, int(pw * 0.07), PU_TEXT_BROWN, 0))
 
+	# ---------- close (X) ----------
+	var x_sz := pw * PU_CLOSE_FRAC
+	var x_btn := _go_image_button(GO_CLOSE_IMG, Vector2(pw - x_sz * 0.72, -x_sz * 0.42), Vector2(x_sz, x_sz), Color("#E64A3C"))
+	panel.add_child(x_btn)
+	UiKit.add_press_bounce(x_btn, 0.92)
+	x_btn.pressed.connect(func(): dim.queue_free())
 
+	# ---------- pop-in ----------
+	create_tween().tween_property(panel, "scale", Vector2(fit, fit), 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	
+func _open_shop_from_game() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	_blast_running = false
+	Analytics.track("powerup_popup_shop_open", _ev())
+	GameData.shop_return_scene = scene_file_path
+	GameData.shop_return_daily_date = GameData.daily_challenge_date if GameData.is_daily_challenge else ""
+	GameData.is_daily_challenge = false
+	AdManager.hide_level_banner()
+	GameData.save_game()
+	GameData.goto_scene("res://scenes/ShopScreen.tscn")
+	
 func _on_undo_pressed():
 	if not _is_power_unlocked(UNDO_UNLOCK_LEVEL):
 		_show_toast("Unlocks at Level %d" % UNDO_UNLOCK_LEVEL)
 		return
 	if GameData.undo_count <= 0:
-		_earn_more_powerup_uses("back_reward_flag", "back_reward_id", func():
+		_earn_more_powerup_uses("sub_show_back_reward", "sub_back_reward_id", func():
 			GameData.undo_count += 1
 			_refresh_counters()
 			_on_undo_pressed()
-		)
+		, undo_btn_node)
 		return
 	if tray_history.is_empty():
 		_show_toast("Nothing to undo")
 		return
-		
+
 	var tile = tray_history.pop_back()
 	tray_order.erase(tile)
 	tile.in_tray = false
@@ -1357,10 +2124,6 @@ func _on_undo_pressed():
 	_refresh_counters()
 	update_locks()
 
-
-# Returns the tiles to tap for a hint (empty array = no hint possible).
-# Counts tiles already in the tray + free tiles on the board, and picks
-# the type that needs the fewest taps.
 func _find_hint_tiles() -> Array:
 	var free_slots = TRAY_SIZE - tray_order.size()
 	if free_slots <= 0:
@@ -1410,11 +2173,11 @@ func _on_hint_pressed():
 		_update_hint_state()
 		return
 	if GameData.hint_count <= 0:
-		_earn_more_powerup_uses("magic_reward_flag", "magic_reward_id", func():
+		_earn_more_powerup_uses("sub_show_magic_reward", "sub_magic_reward_id", func():
 			GameData.hint_count += 1
 			_refresh_counters()
 			_on_hint_pressed()
-		)
+		, hint_btn_node)
 		return
 	GameData.hint_count -= 1
 	Analytics.track("powerup_use", _ev({"powerup": "hint"}))
@@ -1447,11 +2210,11 @@ func _on_shuffle_pressed():
 		_show_toast("Unlocks at Level %d" % SHUFFLE_UNLOCK_LEVEL)
 		return
 	if GameData.shuffle_count <= 0:
-		_earn_more_powerup_uses("shuffle_reward_flag", "shuffle_reward_id", func():
+		_earn_more_powerup_uses("sub_show_shuffle_reward", "sub_shuffle_reward_id", func():
 			GameData.shuffle_count += 1
 			_refresh_counters()
 			_on_shuffle_pressed()
-		)
+		, shuffle_btn_node)
 		return
 	if board_tiles.size() < 2:
 		return
@@ -1479,6 +2242,130 @@ var _lc_done := false
 const WISDOM_PER_COMPLETE := 5   # level / daily challenge complete hone par kitna wisdom
 var _wisdom_awarded := false     # ek hi baar dene ke liye
 
+# ---------------------------------------------------------------
+# Level complete: tray ke upar "Clear!" + rangeen cubes ka burst
+# ---------------------------------------------------------------
+func _get_cube_tex() -> Texture2D:
+	if _cube_tex != null:
+		return _cube_tex
+	var n := 48
+	var r := 12.0
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in range(n):
+		for x in range(n):
+			var px := absf(x + 0.5 - n / 2.0) - (n / 2.0 - r)
+			var py := absf(y + 0.5 - n / 2.0) - (n / 2.0 - r)
+			var d := Vector2(maxf(px, 0.0), maxf(py, 0.0)).length() + minf(maxf(px, py), 0.0) - r
+			var a := clampf(0.5 - d, 0.0, 1.0)
+			var shade := lerpf(1.0, 0.72, float(y) / float(n))   # upar halka, neeche gehra
+			img.set_pixel(x, y, Color(shade, shade, shade, a))
+	_cube_tex = ImageTexture.create_from_image(img)
+	return _cube_tex
+
+
+func _clear_burst(center: Vector2, extents: Vector2, tex: Texture2D, amount: int, vmin: float, vmax: float, smin: float, smax: float, life: float, colorful: bool) -> void:
+	var p := CPUParticles2D.new()
+	p.texture = tex
+	p.amount = (amount / 2) if Tile.LOW_END else amount
+	p.lifetime = life
+	p.one_shot = true
+	p.explosiveness = 0.9
+	p.position = center
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	p.emission_rect_extents = extents
+	p.direction = Vector2(0, -1)
+	p.spread = 180.0
+	p.gravity = Vector2(0, 360)
+	p.initial_velocity_min = vmin
+	p.initial_velocity_max = vmax
+	p.angular_velocity_min = -420.0
+	p.angular_velocity_max = 420.0
+	p.angle_min = -30.0
+	p.angle_max = 30.0
+	p.scale_amount_min = smin
+	p.scale_amount_max = smax
+	# aakhir me fade out
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.7, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+	p.color_ramp = fade
+	if colorful:
+		var cols := Gradient.new()
+		var offs := PackedFloat32Array()
+		var arr := PackedColorArray()
+		for i in range(CLEAR_COLORS.size()):
+			offs.append(float(i) / float(maxi(CLEAR_COLORS.size() - 1, 1)))
+			arr.append(CLEAR_COLORS[i])
+		cols.offsets = offs
+		cols.colors = arr
+		p.color_initial_ramp = cols
+	overlay_layer.add_child(p)
+	p.emitting = true
+	get_tree().create_timer(life + 0.4).timeout.connect(func():
+		if is_instance_valid(p):
+			p.queue_free()
+	)
+
+
+func _play_clear_celebration() -> void:
+	if not is_instance_valid(overlay_layer) or not is_instance_valid(tray_container):
+		return
+	var vw = size.x if size.x > 1.0 else get_viewport_rect().size.x
+	var tray_h = tray_container.size.y
+	var center = Vector2(vw / 2.0, tray_container.position.y + tray_h / 2.0)
+	var k = clampf(vw / 600.0, 0.8, 1.6)
+
+	# 1) tray ke peeche halka glow
+	var glow := TextureRect.new()
+	glow.texture = _get_dot_tex()
+	glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	glow.stretch_mode = TextureRect.STRETCH_SCALE
+	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	glow.size = Vector2(vw * 0.95, tray_h * 2.6)
+	glow.position = center - glow.size / 2.0
+	glow.modulate = Color(0.7, 1.0, 0.9, 0.0)
+	overlay_layer.add_child(glow)
+	var gt = glow.create_tween()
+	gt.tween_property(glow, "modulate:a", 0.9, 0.15)
+	gt.tween_interval(CLEAR_SHOW_SEC - 0.5)
+	gt.tween_property(glow, "modulate:a", 0.0, 0.35)
+	gt.tween_callback(glow.queue_free)
+
+	# 2) rangeen cubes + chhote sparkle dots
+	_clear_burst(center, Vector2(vw * 0.40, tray_h * 0.25), _get_cube_tex(), 34, 160.0, 420.0, 0.45 * k, 1.0 * k, 1.2, true)
+	_clear_burst(center, Vector2(vw * 0.42, tray_h * 0.30), _get_dot_tex(), 28, 60.0, 220.0, 0.3 * k, 0.8 * k, 1.0, true)
+	SoundManager.play_success()
+
+	# 3) "Clear!" text pop
+	var font: Font = _load_daily_win_font()
+	var fs := int(vw * 0.13)
+	var lbl := Label.new()
+	lbl.text = CLEAR_TEXT
+	lbl.size = Vector2(vw, fs * 1.5)
+	lbl.position = Vector2(0, center.y - lbl.size.y / 2.0)
+	lbl.pivot_offset = lbl.size / 2.0
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if font:
+		lbl.add_theme_font_override("font", font)
+	lbl.add_theme_font_size_override("font_size", fs)
+	lbl.add_theme_color_override("font_color", CLEAR_TEXT_FILL)
+	lbl.add_theme_color_override("font_outline_color", CLEAR_TEXT_OUTLINE)
+	lbl.add_theme_constant_override("outline_size", maxi(8, int(vw * 0.026)))
+	lbl.scale = Vector2.ZERO
+	lbl.rotation_degrees = -6.0
+	overlay_layer.add_child(lbl)
+	var tw = lbl.create_tween()
+	tw.tween_property(lbl, "scale", Vector2(1.2, 1.2), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(lbl, "rotation_degrees", -3.0, 0.22)
+	tw.tween_property(lbl, "scale", Vector2.ONE, 0.10)
+	tw.tween_interval(CLEAR_SHOW_SEC - 0.7)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.25)
+	tw.tween_callback(lbl.queue_free)
+
+	await get_tree().create_timer(CLEAR_SHOW_SEC).timeout
+	
 func _award_complete_wisdom() -> void:
 	if _wisdom_awarded:
 		return
@@ -1487,7 +2374,9 @@ func _award_complete_wisdom() -> void:
 	level_points_earned += WISDOM_PER_COMPLETE
 	GameData.save_game()
 	_refresh_counters()
-	
+
+signal crown_popup_closed
+
 func _show_level_complete():
 	if _lc_done:
 		return
@@ -1497,14 +2386,37 @@ func _show_level_complete():
 		"taps": _tap_count,
 		"fails": _fail_count,
 	}))
-	_award_complete_wisdom()          # <-- yeh add kiya
-	_advance_after_level_complete()
-	await get_tree().create_timer(0.35).timeout
-	GameData.goto_scene("res://scenes/LevelCompleteScreen.tscn")
-
+	_award_complete_wisdom()
+	await _play_clear_celebration()
+	var earned_crown: String = _advance_after_level_complete()
+	if earned_crown != "":
+		await get_tree().create_timer(0.3).timeout
+		_show_crown_unlock(earned_crown)
+		await crown_popup_closed
+	else:
+		await get_tree().create_timer(0.35).timeout
+	AdManager.hide_level_banner()
+	AdManager.hide_level_banner()
+	if _should_show_level_interstitial():
+		AdManager.show_interstitial("sub", func():
+			if is_instance_valid(self):
+				GameData.goto_scene("res://scenes/LevelCompleteScreen.tscn")
+		)
+	else:
+		GameData.goto_scene("res://scenes/LevelCompleteScreen.tscn")
+	#GameData.goto_scene("res://scenes/LevelCompleteScreen.tscn")
+	
+func _should_show_level_interstitial() -> bool:
+	var n: int = int(GameData.get_meta("levels_since_interstitial", 0)) + 1
+	if n >= INTERSTITIAL_EVERY_LEVELS:
+		GameData.set_meta("levels_since_interstitial", 0)
+		return true
+	GameData.set_meta("levels_since_interstitial", n)
+	return false
+	
 func _advance_after_level_complete():
 	var completed_before = GameData.get_levels_completed()
-	
+
 	var first_clear = GameData.level >= GameData.max_level
 	GameData.pending_level_coins = 0
 	GameData.pending_reward_popup = false
@@ -1513,16 +2425,108 @@ func _advance_after_level_complete():
 		GameData.pending_level_coins = GameData.LEVEL_CLEAR_COINS
 		GameData.pending_reward_popup = GameData.register_reward_progress("level")
 	GameData.level += 1
-	
+
 	if GameData.level > GameData.max_level:
 		GameData.max_level = GameData.level
 	GameData.games_played += 1
 	GameData.save_game()
-	GameData.check_crown_unlock(completed_before, GameData.get_levels_completed())
+	return GameData.check_crown_unlock(completed_before, GameData.get_levels_completed())
 
 const CHAPTER_GIFT_COINS := 20
 const RewardPopupScript = preload("res://scripts/RewardPopup.gd")
 
+func _show_crown_unlock(crown_id: String) -> void:
+	var vw = size.x
+	var vh = size.y
+	var font: Font = _load_daily_win_font()
+
+	var crown_name := crown_id.capitalize()
+	for c in GameData.CROWNS:
+		if c["id"] == crown_id:
+			crown_name = str(c["name"])
+			break
+
+	var dim = ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.78)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.modulate.a = 0.0
+	overlay_layer.add_child(dim)
+	dim.create_tween().tween_property(dim, "modulate:a", 1.0, 0.25)
+
+	# ---- "New Crown!" title ----
+	var title = _go_label("New Crown!", Rect2(0, vh * 0.17, vw, vw * 0.14), font, int(vw * 0.10), Color("#B92B00"), maxi(6, int(vw * 0.02)))
+	title.add_theme_color_override("font_color", Color("#FED74B"))
+	dim.add_child(title)
+	title.modulate.a = 0.0
+	title.create_tween().tween_property(title, "modulate:a", 1.0, 0.3).set_delay(0.35)
+
+	# ---- Crown image (zoom in) ----
+	var cs = vw * 0.62
+	var crown := TextureRect.new()
+	var cpath = GameData.crown_image_path(crown_id)
+	if ResourceLoader.exists(cpath):
+		crown.texture = load(cpath)
+	crown.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	crown.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	crown.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	crown.size = Vector2(cs, cs)
+	crown.position = Vector2((vw - cs) / 2.0, vh * 0.5 - cs / 2.0)
+	crown.pivot_offset = crown.size / 2.0
+	crown.scale = Vector2.ZERO
+	crown.rotation_degrees = -10.0
+	dim.add_child(crown)
+
+	var pop = crown.create_tween().set_parallel(true)
+	pop.tween_property(crown, "scale", Vector2.ONE, 0.6).set_delay(0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pop.tween_property(crown, "rotation_degrees", 0.0, 0.6).set_delay(0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pop.chain().tween_callback(func():
+		if not is_instance_valid(crown):
+			return
+		var idle = crown.create_tween().set_loops()
+		idle.tween_property(crown, "scale", Vector2(1.05, 1.05), 0.8).set_trans(Tween.TRANS_SINE)
+		idle.tween_property(crown, "scale", Vector2.ONE, 0.8).set_trans(Tween.TRANS_SINE)
+	)
+
+	var sub = _go_label("%s Crown Unlocked" % crown_name, Rect2(0, vh * 0.5 + cs / 2.0 + vw * 0.02, vw, vw * 0.10), font, int(vw * 0.06), Color("#743D1B"), maxi(4, int(vw * 0.012)))
+	dim.add_child(sub)
+	sub.modulate.a = 0.0
+	sub.create_tween().tween_property(sub, "modulate:a", 1.0, 0.3).set_delay(0.7)
+
+	if _has_confetti_ok():
+		_play_confetti_burst()
+	SoundManager.play_success()
+
+	# ---- Tap to continue ----
+	var tap_fs = int(vw * 0.045)
+	var tap_lbl = _go_label("Tap to continue", Rect2(0, vh * 0.86, vw, tap_fs * 1.6), font, tap_fs, Color(0, 0, 0, 0.6), 4)
+	dim.add_child(tap_lbl)
+	tap_lbl.modulate.a = 0.0
+	var pulse = tap_lbl.create_tween()
+	pulse.tween_property(tap_lbl, "modulate:a", 1.0, 0.3).set_delay(1.0)
+	pulse.chain().set_loops()
+	pulse.tween_property(tap_lbl, "modulate:a", 0.45, 0.8)
+	pulse.tween_property(tap_lbl, "modulate:a", 1.0, 0.8)
+
+	# Galti se tap na ho jaye isliye 1 sec baad hi tap chalega
+	var tap_btn = Button.new()
+	tap_btn.flat = true
+	tap_btn.focus_mode = Control.FOCUS_NONE
+	tap_btn.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tap_btn.disabled = true
+	dim.add_child(tap_btn)
+	get_tree().create_timer(1.0).timeout.connect(func():
+		if is_instance_valid(tap_btn):
+			tap_btn.disabled = false
+	)
+	tap_btn.pressed.connect(func():
+		tap_btn.disabled = true
+		crown_popup_closed.emit()
+	)
+
+func _has_confetti_ok() -> bool:
+	return is_instance_valid(overlay_layer)
+	
 func _award_chapter_gift(gift_lbl: Control):
 	GameData.coins += CHAPTER_GIFT_COINS
 	GameData.save_game()
@@ -1554,7 +2558,8 @@ const DAILY_WIN_DIM_ALPHA := 0.75
 const DAILY_WIN_TAP_Y_FRAC := 0.82   # "Tap to continue" ka vertical center (screen height ka hissa). Neeche banner ad ke upar rakhne ke liye; kam = aur upar
 
 var _daily_win_done := false
-
+var _daily_complete_started := false
+var _active_matches := 0
 
 func _load_daily_win_font() -> Font:
 	for p in DAILY_WIN_FONT_PATHS:
@@ -1645,7 +2650,7 @@ func _month_completed_by(date_str: String) -> bool:
 		if not done.has(ds):
 			return false
 	return true
-	
+
 # Is date ko complete karne ke baad poora mahina complete hua? (aur award pehle unlock nahi tha)
 func _check_month_award(date_str: String) -> void:
 	_month_award_pending = false
@@ -1670,6 +2675,9 @@ func _go_to_daily_calendar() -> void:
 	GameData.goto_scene("res://scenes/DailyChallengeCalendarScreen.tscn")
 
 func _show_daily_challenge_complete():
+	if _daily_complete_started:
+		return
+	_daily_complete_started = true
 	# Date save hone SE PEHLE check karo ki yeh mahina poora karegi ya nahi
 	var finishing_month := _month_completed_by(GameData.daily_challenge_date)
 
@@ -1684,18 +2692,17 @@ func _show_daily_challenge_complete():
 		_award_month = int(p[1])
 		Analytics.track("daily_month_award_shown", {"month": _award_month, "year": _award_year})
 	print("MONTH AWARD pending = ", _month_award_pending, " date = ", GameData.daily_challenge_date)
-	
+	await _play_clear_celebration()
 	var vp = get_viewport_rect().size
 	var vw = size.x if size.x > 1.0 else vp.x
 	var vh = size.y if size.y > 1.0 else vp.y
 	var font: Font = _load_daily_win_font()
 
 	var dim = ColorRect.new()
-	dim.color = Color(0, 0, 0, DAILY_WIN_DIM_ALPHA)
+	dim.color = Color(0, 0, 0, 0.25)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	dim.modulate.a = 0.0
-	overlay_layer.add_child(dim)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dim)
 	dim.create_tween().tween_property(dim, "modulate:a", 1.0, 0.25)
 
 	# ---------- Mascot + ribbon image ----------
@@ -1750,7 +2757,6 @@ func _show_daily_challenge_complete():
 	pulse.tween_property(tap_lbl, "modulate:a", 1.0, 0.8)
 
 	# ---------- Tap anywhere to continue ----------
-		# ---------- Tap anywhere to continue ----------
 	var tap_btn = Button.new()
 	tap_btn.flat = true
 	tap_btn.focus_mode = Control.FOCUS_NONE
@@ -1857,6 +2863,7 @@ func _go_blue_button(parent: Control, text: String, icon_path: String, pos: Vect
 
 
 func _show_game_over():
+	_preload_continue_ad()
 	_fail_count += 1
 	Analytics.track("level_fail", _ev({"seconds": _elapsed_sec(), "taps": _tap_count, "fails": _fail_count}))
 	var vw = size.x
@@ -1968,7 +2975,10 @@ func _show_game_over():
 	replay_btn.pressed.connect(func():
 		Analytics.track("game_over_replay_click", _ev())
 		dim.queue_free()
-		generate_level()
+		if GameData.blast_mode and not GameData.is_daily_challenge:
+			_start_blast_mode()      # naya 2:00 timer + naya board
+		else:
+			generate_level()
 	)
 
 	# ---------- ONE MORE CHANCE (changes.png) ----------
@@ -1980,15 +2990,36 @@ func _show_game_over():
 	var cta_text_w = cta_w * 0.67
 	cta.add_child(_go_label("One more chance", Rect2(cta_text_x, cta_h * 0.26, cta_text_w, cta_h * 0.30), font, int(pw * 0.070), GO_GREEN_OUTLINE, maxi(3, int(pw * 0.011))))
 	cta.add_child(_go_label("Watch an Ad", Rect2(cta_text_x, cta_h * 0.54, cta_text_w, cta_h * 0.22), font, int(pw * 0.043), GO_GREEN_OUTLINE, maxi(2, int(pw * 0.006))))
-	cta.pressed.connect(func():
+		# Poore pill par kahin bhi click chale: transparent full-size button upar rakho
+	var cta_hit := Button.new()
+	cta_hit.flat = true
+	cta_hit.focus_mode = Control.FOCUS_NONE
+	cta_hit.position = Vector2.ZERO
+	cta_hit.size = cta.size
+	cta_hit.mouse_filter = Control.MOUSE_FILTER_STOP
+	var empty_sb := StyleBoxEmpty.new()
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		cta_hit.add_theme_stylebox_override(state, empty_sb)
+	cta.add_child(cta_hit)
+
+	# press bounce (cta ko hi chhota-bada karo)
+	cta.pivot_offset = cta.size / 2.0
+	cta_hit.button_down.connect(func():
+		cta.create_tween().tween_property(cta, "scale", Vector2(0.97, 0.97), 0.06)
+	)
+	cta_hit.button_up.connect(func():
+		cta.create_tween().tween_property(cta, "scale", Vector2.ONE, 0.08)
+	)
+
+	cta_hit.pressed.connect(func():
+		cta_hit.disabled = true   # double tap se do ads na chalein
 		Analytics.track("game_over_continue_click", _ev())
 		dim.queue_free()
 		if RemoteConfig.get_flag("challenge_reward_flag"):
 			AdManager.show_rewarded(RemoteConfig.get_id("challenge_reward_id"), func(earned):
-				if earned:
-					_continue_from_game_over()
-				else:
-					_show_toast("Watch the full ad to get one more chance")
+				if not earned:
+					Analytics.track("game_over_continue_ad_unavailable", _ev())
+				_continue_from_game_over()
 			)
 		else:
 			_continue_from_game_over()
@@ -2009,12 +3040,15 @@ func _show_game_over():
 
 	# ---------- close (X): sirf popup band karta hai ----------
 	var x_sz = pw * 0.12
-	var x_btn = _go_image_button(GO_CLOSE_IMG, Vector2(pw - x_sz * 0.78, -x_sz * 0.15), Vector2(x_sz, x_sz), Color(0.9, 0.25, 0.23))
+	var x_btn = _go_image_button(GO_CLOSE_IMG, Vector2(pw - x_sz * 0.6, -x_sz * 0.45), Vector2(x_sz, x_sz), Color(0.9, 0.25, 0.23))
 	panel.add_child(x_btn)
 	UiKit.add_press_bounce(x_btn, 0.92)
 	x_btn.pressed.connect(func():
 		Analytics.track("game_over_close_click", _ev())
-		dim.queue_free()
+		if GameData.blast_mode and not GameData.is_daily_challenge:
+			_go_back()
+		else:
+			dim.queue_free()
 	)
 
 	# ---------- pop-in ----------
@@ -2024,6 +3058,14 @@ func _show_game_over():
 
 func _continue_from_game_over():
 	Analytics.track("game_over_continue_used", _ev())
+	if GameData.blast_mode and not GameData.is_daily_challenge:
+		_blast_time_left = BLAST_EXTRA_SEC
+		_blast_refill_on = false          # extra time me naye tiles nahi
+		_blast_running = true
+		if is_instance_valid(blast_board):
+			blast_board.set_refill(false)
+			blast_board.unfreeze()
+		return
 	for tile in tray_order.duplicate():
 		if not is_instance_valid(tile):
 			continue

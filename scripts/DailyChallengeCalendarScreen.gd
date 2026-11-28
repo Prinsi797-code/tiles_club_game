@@ -15,9 +15,7 @@ var u: float = 1.0                 # 1 design unit in pixels
 var _celebrating := false          # award popup abhi khula hai ya nahi
 
 const MONTH_NAMES := ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-
 const FONT_PATH := "res://fonts/Baloo_Bhai_2/static/BalooBhai2-ExtraBold.ttf"
-const SPLASH_PATH := "res://images/backgrounds/splash.png"
 const BUBBLE_PATH := "res://images/challenge/bg.png"
 const COMPLETE_PATH := "res://images/challenge/complete.png"
 const PLAY_BG_PATH := "res://images/backgrounds/level.png"
@@ -25,25 +23,25 @@ const AWARD_BG_SHEET := "res://images/lotties/starburst_sheet.png"
 const AWARD_BG_FRAMES := 100
 const AWARD_BG_COLUMNS := 10
 const AWARD_BG_FRAME_PX := 320
-const AWARD_BG_SECONDS := 12.0    # pehle 5.07 tha. Bada number = slow (15.0 = aur slow)
-const AWARD_BG_SCALE := 0.7       # pehle 0.88 tha. Chhota number = chhoti effect
+const AWARD_BG_SECONDS := 12.0 
+const AWARD_BG_SCALE := 0.7 
+var _leaving := false
 const AWARD_BG_MASK_R := 0.46
-const LOCKED_WHITE_AMOUNT := 0.65   # 0 = no layer, 1 = pure white silhouette
+const LOCKED_WHITE_AMOUNT := 0.65
 const BACK_PATH := "res://images/backgrounds/backbutton.png"
 const PREV_PATH := "res://images/challenge/prev.png"
 const NEXT_PATH := "res://images/challenge/next.png"
 
-# ---- Award celebration popup (month complete hone par) ----
-# Success lottie ki sprite sheet yaha rakho. Frames/columns/px apni sheet ke hisaab se badlo.
 const SUCCESS_SHEET := "res://images/backgrounds/success_sheet.png"
 const SUCCESS_FRAMES := 43
 const SUCCESS_COLUMNS := 8
-const SUCCESS_FRAME_SIZE := Vector2(500, 340)   # sheet ka ek frame (width x height)
-const SUCCESS_SECONDS := 1.42                    # ek loop ka time (original 85 frames @ 60fps)
-const BLUR_LOD := 3.0               # bada number = zyada blur
-const DIM_ALPHA := 0.45             # blur ke upar kitna andhera
+const SUCCESS_FRAME_SIZE := Vector2(500, 340) 
+const SUCCESS_SECONDS := 1.42 
+const BLUR_LOD := 3.0 
+const DIM_ALPHA := 0.45
 
 const BROWN := Color("#743D1B")
+const PLAY_BOTTOM_GAP := 145.0   # screen ke neeche se kitna upar. Pehle 110 tha, zyada = aur upar
 const NUM_OUTLINE := Color("#7A4A1E")
 const SELECTED_RING := Color(1, 1, 1, 1.0)               # white
 
@@ -53,7 +51,6 @@ func _ready():
 	viewed_month = now["month"]
 	today_str = "%04d-%02d-%02d" % [now["year"], now["month"], now["day"]]
 
-	# GameScreen ne bola ho ki is month ka award dikhana hai -> wahi month kholo
 	var force_celebrate := false
 	if GameData.has_meta("celebrate_month"):
 		var cm: Vector2i = GameData.get_meta("celebrate_month")
@@ -66,51 +63,50 @@ func _ready():
 	_fade_in()
 
 	if force_celebrate:
-		# award flag pehle se set ho ya na ho, popup har haal me dikhao
 		_load_month(false)
 		GameData.set_month_award(viewed_year, viewed_month, true)
 		_set_trophy_locked_look(false)
 		_celebrate_later()
 	else:
 		_load_month(true)
+	AdManager.show_banner("sub")
 	Analytics.screen("daily_challenge")
 	
 func _fade_in():
 	modulate.a = 0.0
 	var t = create_tween()
 	t.tween_property(self, "modulate:a", 1.0, 0.25)
+	
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		Analytics.track("daily_back")
+		_leave_to_menu()
+		#AdManager.show_interstitial("sub", _leave_to_menu)
+
+func _leave_to_menu() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	AdManager.hide_banner("sub")
+	GameData.goto_scene("res://scenes/MainMenu.tscn")
 
 func _build_ui():
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var vw = size.x
 	var vh = size.y
-	u = vw / 301.0
+	u = minf(vw / 301.0, vh / 660.0)
 
-	var bg = TextureRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if ResourceLoader.exists(SPLASH_PATH):
-		bg.texture = load(SPLASH_PATH)
-	else:
-		var fallback = ColorRect.new()
-		fallback.set_anchors_preset(Control.PRESET_FULL_RECT)
-		fallback.color = Color(0.25, 0.45, 0.85)
-		fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(fallback)
-	add_child(bg)
+	SkyScene.build(self, "splash", false)
 
-	# ---- Back button (unchanged) ----
 	var back_btn = _make_nav_button(BACK_PATH, "<", Vector2(20, UiKit.HEADER_TOP), UiKit.HEADER_BTN_SZ)
 	back_btn.pressed.connect(func():
 		Analytics.track("daily_back")
-		GameData.goto_scene("res://scenes/MainMenu.tscn"))
+		_leave_to_menu())
+		#AdManager.show_interstitial("sub", _leave_to_menu))
 	add_child(back_btn)
 
-	# ---- Trophy inside a glass bubble ----
-	var bubble_sz = 125.0 * u
-	var trophy_cy = 132.0 * u
+	var bubble_sz = 105.0 * u      # award round chhota
+	var trophy_cy = 108.0 * u      # thoda upar
 	var trophy_bubble = TextureRect.new()
 	trophy_bubble.position = Vector2((vw - bubble_sz) / 2.0, trophy_cy - bubble_sz / 2.0)
 	trophy_bubble.size = Vector2(bubble_sz, bubble_sz)
@@ -123,7 +119,7 @@ func _build_ui():
 
 	_add_award_lottie(Vector2(vw / 2.0, trophy_cy), bubble_sz)
 
-	var trophy_sz = 78.0 * u
+	var trophy_sz = 66.0 * u
 	trophy_rect = TextureRect.new()
 	trophy_rect.position = Vector2((vw - trophy_sz) / 2.0, trophy_cy - trophy_sz / 2.0)
 	trophy_rect.size = Vector2(trophy_sz, trophy_sz)
@@ -132,7 +128,7 @@ func _build_ui():
 	trophy_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(trophy_rect)
 
-	var row_cy = 203.0 * u
+	var row_cy = 178.0 * u
 	var nav_sz = 36.0 * u
 	var nav_y = row_cy - nav_sz / 2.0
 
@@ -158,11 +154,11 @@ func _build_ui():
 
 	# ---- Play button ----
 	var play_w = 183.0 * u
-	var play_h = play_w / 3.5   # level.png is 1792x512 (3.5:1)
-	var play_top = vh - 96.0 * u
+	var play_h = play_w / 3.5 
+	var play_top = vh - PLAY_BOTTOM_GAP * u
 
 	# ---- Date grid ----
-	var grid_top = 240.0 * u
+	var grid_top = 212.0 * u
 	var scroll = UiKit.make_centered_scroll(Vector2(0, grid_top), Vector2(vw, max(play_top - grid_top - 6.0 * u, 100.0)))
 	add_child(scroll)
 	var center: CenterContainer = scroll.get_child(0)
@@ -266,7 +262,7 @@ void fragment() {
 		trophy_rect.material = mat
 	(trophy_rect.material as ShaderMaterial).set_shader_parameter("whiten", LOCKED_WHITE_AMOUNT if locked else 0.0)
 
-const AWARD_BG_MASK_SOFT := 0.05  # circle ke kinare ka halka fade
+const AWARD_BG_MASK_SOFT := 0.05
 
 func _add_award_lottie(center: Vector2, sz: float):
 	if not ResourceLoader.exists(AWARD_BG_SHEET):
@@ -286,7 +282,6 @@ func _add_award_lottie(center: Vector2, sz: float):
 	anim.position = center - anim.size / 2.0
 	anim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	# Circle mask: bubble ke bahar ka hissa (aur sheet ke cell-edge ke tukde) chhup jate hain
 	var sh = Shader.new()
 	sh.code = """
 shader_type canvas_item;
@@ -318,18 +313,13 @@ void fragment() {
 
 	var t = anim.create_tween().set_loops()
 	t.tween_method(show_frame, 0.0, float(AWARD_BG_FRAMES), AWARD_BG_SECONDS)
-# ---------------------------------------------------------------
-# Award celebration popup
-# ---------------------------------------------------------------
 
 func _celebrate_later() -> void:
-	await get_tree().create_timer(0.45).timeout   # screen fade-in ke baad
+	await get_tree().create_timer(0.45).timeout 
 	if is_inside_tree():
 		Analytics.track("daily_month_award_shown", {"month": viewed_month, "year": viewed_year})
 		MonthAwardPopup.open(self, viewed_month, viewed_year)
 
-# Sprite sheet animation banata hai (loop = true to chalta rahega, warna ek baar chalke hide)
-# frame_size = sheet ke ek frame ka size (square ya rectangle), sz = screen par kitna bada dikhe
 func _make_sheet_anim(parent: Control, sheet_path: String, frames: int, columns: int, frame_size: Vector2, center: Vector2, sz: Vector2, seconds: float, loop: bool) -> TextureRect:
 	if not ResourceLoader.exists(sheet_path):
 		push_warning("DailyChallenge: %s missing - animation skipped" % sheet_path)
@@ -373,11 +363,10 @@ func _show_award_celebration() -> void:
 
 	var overlay = Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.mouse_filter = Control.MOUSE_FILTER_STOP     # piche ke buttons block
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP 
 	overlay.z_index = 100
 	add_child(overlay)
 
-	# ---- 1) Blur: piche ki screen ko blur karta hai ----
 	var blur = ColorRect.new()
 	blur.set_anchors_preset(Control.PRESET_FULL_RECT)
 	blur.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -399,7 +388,6 @@ void fragment() {
 	var bt = blur.create_tween()
 	bt.tween_method(func(v: float): mat.set_shader_parameter("lod", v), 0.0, BLUR_LOD, 0.45)
 
-	# ---- 2) Dim: blur ke upar halka andhera (blur na chale to bhi achha dikhe) ----
 	var dim = ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.color = Color(0.08, 0.04, 0.0, 0.0)
@@ -412,7 +400,6 @@ void fragment() {
 		Vector2(AWARD_BG_FRAME_PX, AWARD_BG_FRAME_PX),
 		Vector2(cx, cy), Vector2.ONE * award_sz * 1.8, AWARD_BG_SECONDS, true)
 
-	# ---- 4) Award image: pop-in ----
 	var award := TextureRect.new()
 	var apath = "res://images/award/award%d.png" % viewed_month
 	if ResourceLoader.exists(apath):
@@ -438,19 +425,16 @@ void fragment() {
 		idle.tween_property(award, "scale", Vector2.ONE, 0.8).set_trans(Tween.TRANS_SINE)
 	)
 
-	# ---- 5) Success lottie (confetti etc.) award ke upar, award pop hote hi ----
 	var success_holder = Control.new()
 	success_holder.set_anchors_preset(Control.PRESET_FULL_RECT)
 	success_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(success_holder)
 	get_tree().create_timer(0.35).timeout.connect(func():
 		if is_instance_valid(success_holder):
-			# confetti poori width me; height frame ke ratio se. Ye loop hone wali animation hai (seamless)
 			_make_sheet_anim(success_holder, SUCCESS_SHEET, SUCCESS_FRAMES, SUCCESS_COLUMNS, SUCCESS_FRAME_SIZE,
 				Vector2(cx, vh * 0.42), Vector2(vw, vw * SUCCESS_FRAME_SIZE.y / SUCCESS_FRAME_SIZE.x), SUCCESS_SECONDS, true)
 	)
 
-	# ---- 6) Texts ----
 	var title = _celebration_label("Congratulations!", int(17.0 * u))
 	title.position = Vector2(0, cy + award_sz / 2.0 + 10.0 * u)
 	title.size = Vector2(vw, 28.0 * u)
@@ -461,7 +445,6 @@ void fragment() {
 	sub.size = Vector2(vw, 20.0 * u)
 	overlay.add_child(sub)
 
-	# ---- 7) Continue button (thodi der baad aata hai) ----
 	var btn_w = 150.0 * u
 	var btn_h = btn_w / 3.5
 	var cont = Button.new()
@@ -644,4 +627,5 @@ func _on_play_pressed():
 	})
 	GameData.is_daily_challenge = true
 	GameData.daily_challenge_date = target
+	AdManager.hide_banner("sub")
 	GameData.goto_scene("res://scenes/GameScreen.tscn")

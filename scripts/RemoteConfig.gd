@@ -3,27 +3,12 @@ extends Node
 # RemoteConfigManager.gd  —  add as an Autoload named "RemoteConfig"
 #   Project -> Project Settings -> Autoload -> path=this file, name=RemoteConfig
 # ============================================================================
-#
-# Fetches your Firebase Remote Config parameter values using the same two
-# REST calls the official Firebase client SDKs make internally:
-#   1) Firebase Installations -> register this device, get an auth token
-#   2) Remote Config "fetch" endpoint -> get all parameter values
-#
-# WHY THIS WAY: this needs ZERO native plugin. Just Godot's built-in
-# HTTPRequest. The endpoints below are the ones firebase-js-sdk itself
-# calls (they are not the "official REST API" docs, which are only for
-# editing the template from a trusted server — but this fetch flow is
-# exactly what every client SDK does under the hood, so it's reliable in
-# practice). If it ever fails (offline, endpoint change, etc.) the code
-# always falls back to _defaults below, so ads/flags never break the game.
-#
-# SETUP — filled in from Firebase console -> Project settings / GoogleService-Info.plist:
 const PROJECT_ID := "tile-club-game"
 const WEB_API_KEY := "AIzaSyAmBC5X2FfjG8nZEcEejY8MH2OF7WF0rx0"
 const APP_ID := "1:171168361042:ios:f90a3a26973f431b8e8d8b"
 
 const CACHE_PATH := "user://remote_config_cache.json"
-const FETCH_COOLDOWN_SEC := 3600.0  # don't hammer the endpoint - refetch hourly (testing me 0 kar do)
+const FETCH_COOLDOWN_SEC := 0.0  # don't hammer the endpoint - refetch hourly (testing me 0 kar do)
 
 signal config_ready
 
@@ -31,13 +16,35 @@ signal config_ready
 # first time the app runs (before any fetch completes) and whenever a
 # fetch fails (offline etc). Keep these in sync with the console manually.
 var _defaults := {
-	"back_reward_ad_flag": 1,      "back_reward_ad_id": "ca-app-pub-3940256099942544/1712485313",
+	"back_reward_flag": 1,      "back_reward_id": "ca-app-pub-3940256099942544/1712485313",
 	"magic_reward_flag": 1,     "magic_reward_id": "ca-app-pub-3940256099942544/1712485313",
 	"shuffle_reward_flag": 1,   "shuffle_reward_id": "ca-app-pub-3940256099942544/1712485313",
 	"level_native_flag": 1,     "level_native_id": "ca-app-pub-3940256099942544/3986624511",
 	"level_banner_flag": 1,     "level_banner_id": "ca-app-pub-3940256099942544/6300978111",
 	"challenge_reward_flag": 1, "challenge_reward_id": "ca-app-pub-3940256099942544/1712485313",
+	
+		# ---- common ----
+	"common_show_banner": "true", "common_show_inter": "true",
+	"common_native_preload_id": "ca-app-pub-3940256099942544/3986624511",
+	"common_banner_preload_id": "ca-app-pub-3940256099942544/2435281174",
+	"common_banner_id": "ca-app-pub-3940256099942544/2435281174",
+	"common_inter_preload_id": "ca-app-pub-3940256099942544/4411468910",
+	"common_inter_id": "ca-app-pub-3940256099942544/4411468910",
+	"privacy_policy_ios": "https://tileclubgames.blogspot.com/2026/10/privacy-policy.html",
+	"privacy_policy_android": "https://sites.google.com/view/tile-club-kivoxa-game/home",
 
+	# ---- sub ----
+	"sub_show_banner": "true", "sub_show_inter_on_back": "true",
+	"sub_show_back_reward": "true", "sub_show_magic_reward": "true", "sub_show_shuffle_reward": "true",
+	"sub_native_preload_id": "",
+	"sub_banner_preload_id": "ca-app-pub-3940256099942544/2435281174",
+	"sub_banner_id": "ca-app-pub-3940256099942544/2435281174",
+	"sub_inter_preload_id": "ca-app-pub-3940256099942544/4411468910",
+	"sub_inter_id": "ca-app-pub-3940256099942544/4411468910",
+	"sub_back_reward_id": "ca-app-pub-3940256099942544/1712485313",
+	"sub_magic_reward_id": "ca-app-pub-3940256099942544/1712485313",
+	"sub_shuffle_reward_id": "ca-app-pub-3940256099942544/1712485313",
+	
 	# ---- Shop (group: shop_packages) ----
 	"coin_1": 240, "coin_2": 720, "coin_3": 1500,
 	"coin_4": 3200, "coin_5": 6600, "coin_6": 15000,
@@ -47,6 +54,13 @@ var _defaults := {
 	"mega_bundle_coin": 3000,       "mega_bundle_back": 6,       "mega_bundle_magic": 6,       "mega_bundle_shuffle": 6,
 	"brilliance_bundle_coin": 6800, "brilliance_bundle_back": 12, "brilliance_bundle_magic": 12, "brilliance_bundle_shuffle": 12,
 	"ultimate_bundle_coin": 15000,  "ultimate_bundle_back": 25,  "ultimate_bundle_magic": 25,  "ultimate_bundle_shuffle": 25,
+}
+
+# Agar Firebase console me back ke keys purane naam (back_reward_ad_flag / _id)
+# se hon, to bhi chalenge. Left = jo code maangta hai, Right = alternate naam.
+const _ALIASES := {
+	"back_reward_flag": "back_reward_ad_flag",
+	"back_reward_id": "back_reward_ad_id",
 }
 
 var _values: Dictionary = {}
@@ -61,19 +75,38 @@ func _ready() -> void:
 	fetch()
 
 
+# Key ki value dhundo: pehle asli naam, phir alias, phir defaults.
+func _raw(key: String):
+	if _values.has(key):
+		return _values[key]
+	var alt: String = _ALIASES.get(key, "")
+	if alt != "" and _values.has(alt):
+		return _values[alt]
+	return _defaults.get(key, null)
+
+
 # Bool flags: 1 = show ad, 0 = don't.
+# Bool flags: "true"/"1"/true/1 = show ad, baaki sab = don't.
 func get_flag(key: String) -> bool:
-	return int(_values.get(key, _defaults.get(key, 0))) == 1
+	var v = _raw(key)
+	if v == null:
+		return false
+	if typeof(v) == TYPE_BOOL:
+		return v
+	var s := str(v).strip_edges().to_lower()
+	return s == "true" or s == "1"
 
 
 # String / ad-unit-id values.
 func get_id(key: String) -> String:
-	return String(_values.get(key, _defaults.get(key, "")))
+	var v = _raw(key)
+	return "" if v == null else String(v)
 
 
 # Number values (Firebase sab kuch string me bhejta hai, isliye int() zaroori hai).
 func get_int(key: String) -> int:
-	return int(_values.get(key, _defaults.get(key, 0)))
+	var v = _raw(key)
+	return 0 if v == null else int(v)
 
 
 func fetch() -> void:
@@ -87,10 +120,6 @@ func fetch() -> void:
 	else:
 		_do_fetch()
 
-
-# ---------------------------------------------------------------------------
-# Step 1: register this device as a Firebase "installation" to get a token.
-# ---------------------------------------------------------------------------
 func _register_installation() -> void:
 	_fid = _generate_fid()
 	var http := HTTPRequest.new()
@@ -105,7 +134,6 @@ func _register_installation() -> void:
 		"sdkVersion": "godot/1.0.0",
 	})
 	http.request(url, headers, HTTPClient.METHOD_POST, body)
-
 
 func _on_installation_response(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, http: HTTPRequest) -> void:
 	http.queue_free()

@@ -72,26 +72,33 @@ func mark_shown_today() -> void:
 func request_permission() -> void:
 	_set_asked(true)     # popup will not show again
 	print("NOTIF: request_permission on ", OS.get_name())
+	# dialog ke PAUSE/RESUME ko background na maane
+	AdManager.suppress_appopen(120.0)
 	if OS.get_name() == "Android":
 		OS.request_permission(PERM)
 	elif OS.get_name() == "iOS":
 		if _ensure_scheduler():
 			_scheduler.request_post_notifications_permission()
+		else:
+			AdManager.release_appopen_suppress()
 
 func _on_perm_result(permission: String, granted: bool) -> void:
 	if permission != PERM:
 		return
+	AdManager.release_appopen_suppress()
 	_set_allowed(granted)
 	if granted:
 		schedule_daily()
 
 func _on_plugin_perm_granted(_a = null, _b = null) -> void:
+	AdManager.release_appopen_suppress()
 	_set_allowed(true)
 	schedule_daily()
 
 func _on_plugin_perm_denied(_a = null, _b = null) -> void:
+	AdManager.release_appopen_suppress()
 	_set_allowed(false)
-
+	
 func _seconds_until_morning() -> int:
 	var dt = Time.get_datetime_dict_from_system()   # local time
 	var secs_today = dt.hour * 3600 + dt.minute * 60 + dt.second

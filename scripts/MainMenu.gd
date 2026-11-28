@@ -2,6 +2,7 @@ extends Control
 # Home screen: title, wisdom counter, daily challenge, level button.
 
 var level_btn: Button
+var native_slot: Control
 var coins_label: Label
 var coin_pill: Panel          # coin counter (top-right); daily gift ke coins yahi tak udkar aate hain
 var gift_btn: Button
@@ -39,67 +40,85 @@ const TITLE_LOOP_END := 65     # ... then frames 35..65 loop (gentle floating)
 const TITLE_W := 480.0         # logo size on screen (square). Bada number = bada logo
 const TITLE_OFFSET_Y := 0.0    # + neeche, - upar
 
-
 func _ready():
 	Analytics.screen("main_menu")
-	AdManager.hide_level_banner()
+
+	#AdManager.hide_level_banner()
 	SaleOffer.register_install()
 	_build_ui()
+	AdManager.show_banner.call_deferred("main")
 	_fade_in()
 	_pulse_level_button()
 	_add_gift_button()
 	_add_sale_button()
 	_start_popups.call_deferred()
 
+func _exit_tree() -> void:
+	AdManager.hide_banner("main")
+
 func _fade_in():
 	modulate.a = 0.0
 	var t = create_tween()
 	t.tween_property(self, "modulate:a", 1.0, 0.3)
 
-func _find_notification_popup() -> Node:
-	for n in get_tree().root.find_children("*", "", true, false):
-		var s = n.get_script()
-		if s != null and str(s.resource_path).contains("NotificationPopup"):
-			return n
-	return null
+#func _find_notification_popup() -> Node:
+	#for n in get_tree().root.find_children("*", "", true, false):
+		#var s = n.get_script()
+		#if s != null and str(s.resource_path).contains("NotificationPopup"):
+			#return n
+	#return null
 
 
 func _start_popups() -> void:
-	NotificationPopup.show_if_due(self)
+	# 1) Pehle notification/permission popup (band hone tak wait)
+	await NotificationPopup.show_if_due(self)
+	if not is_inside_tree():
+		return
+	await get_tree().create_timer(0.4).timeout
+	if not is_inside_tree():
+		return
 
-	var popup: Node = null
-	for i in range(60):
-		await get_tree().process_frame
-		if not is_inside_tree():
-			return
-		popup = _find_notification_popup()
-		if popup != null:
-			break
+	# 2) Uske baad How To Play
+	_open_how_to_play()
 
-	if popup == null:
-		_open_how_to_play()
-	else:
-		popup.tree_exited.connect(_open_how_to_play, CONNECT_ONE_SHOT)
+# Popup due hai ya nahi (agar NotificationPopup me is_due() hai to wahi use hoga)
+#func _notification_due() -> bool:
+	#if NotificationPopup.has_method("is_due"):
+		#return NotificationPopup.is_due()
+	#return true   # is_due() nahi hai to hamesha try karo
+
+
+# Popup aane ka wait (max 2 sec), phir uske band hone ka wait.
+#func _wait_notification_closed() -> void:
+	#var popup: Node = null
+	#for i in range(120):   # ~2 sec
+		#await get_tree().process_frame
+		#if not is_inside_tree():
+			#return
+		#popup = _find_notification_popup()
+		#if popup != null:
+			#break
+	#if popup == null:
+		#return   # koi popup aaya hi nahi
+	#await popup.tree_exited
+
 
 func _open_how_to_play() -> void:
 	if not is_inside_tree() or not HowToPlayPopup.is_due():
 		return
 	await get_tree().create_timer(0.3).timeout
-	while is_inside_tree():
-		var p = _find_notification_popup()
-		if p == null:
-			break
-		await p.tree_exited
-		await get_tree().create_timer(0.3).timeout
 	if is_inside_tree() and HowToPlayPopup.is_due():
 		Analytics.track("how_to_play_open")
 		HowToPlayPopup.open(self)
 
+# ---------------------------------------------------------------------------
+# UI
+# ---------------------------------------------------------------------------
 
 func _build_ui():
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	
-	UiKit.add_image_background(self, Color(0.55, 0.35, 0.85), "res://images/backgrounds/splash.png")
+	SkyScene.build(self, "splash", false)
 
 	var vw = size.x
 	var vh = size.y
@@ -119,6 +138,8 @@ func _build_ui():
 	var shop_btn = _art_button(Vector2(20 + hdr_spacing, header_top), hdr_btn_sz, ART_SHOP, "CART", "res://images/tiles/cart.png")
 	shop_btn.pressed.connect(func():
 		Analytics.track("shop_click")
+		GameData.shop_return_scene = ""
+		GameData.shop_return_daily_date = ""
 		GameData.goto_scene("res://scenes/ShopScreen.tscn")
 	)
 	add_child(shop_btn)
@@ -293,7 +314,7 @@ func _build_ui():
 	# ---------- Bottom row: profile (left) / leaderboard (right) ----------
 	var corner_w = 110.0
 	var corner_h = corner_w * 512.0 / 472.0
-	var bottom_y = vh - corner_h - 40
+	var bottom_y = vh - corner_h - 40 - 100   # 100 = banner ki jagah
 
 	var profile_btn = UiKit.make_image_button(Vector2(20, bottom_y), corner_w, "res://images/backgrounds/profile.png", "P")
 	profile_btn.size = Vector2(corner_w, corner_h)
@@ -312,7 +333,6 @@ func _build_ui():
 		GameData.goto_scene("res://scenes/LeaderboardScreen.tscn")
 	)
 	add_child(leaderboard_btn)
-
 
 # 39964 -> "39.9K", 1250000 -> "1.2M", 500 -> "500"
 func _format_coins(n: int) -> String:
@@ -340,11 +360,11 @@ func _add_coin_pill(vw: float, top: float, btn_h: float) -> void:
 	var txt = _format_coins(int(GameData.coins))
 	var font: Font = ThemeDB.fallback_font
 	var text_w = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var pill_w = icon_sz + text_w + 28.0          
-	pill_w = clampf(pill_w, 130.0, vw * 0.5)       
+	var pill_w = icon_sz + text_w + 28.0
+	pill_w = clampf(pill_w, 130.0, vw * 0.5)
 
 	var pill = Panel.new()
-	coin_pill = pill              # gift popup ke coins is tak udkar aayenge
+	coin_pill = pill
 	pill.position = Vector2(vw - 20 - pill_w, top + (btn_h - pill_h) / 2.0)
 	pill.size = Vector2(pill_w, pill_h)
 	var sb = StyleBoxFlat.new()
@@ -354,7 +374,6 @@ func _add_coin_pill(vw: float, top: float, btn_h: float) -> void:
 	pill.add_theme_stylebox_override("panel", sb)
 	add_child(pill)
 
-	# coin icon (left, thoda bahar nikla hua)
 	if ResourceLoader.exists(COIN_ICON):
 		var ic = TextureRect.new()
 		ic.texture = load(COIN_ICON)
@@ -376,6 +395,22 @@ func _add_coin_pill(vw: float, top: float, btn_h: float) -> void:
 	coins_label.add_theme_color_override("font_color", Color(1, 1, 1))
 	coins_label.add_theme_constant_override("outline_size", 0)
 	pill.add_child(coins_label)
+
+	# coin pill pe click -> ShopScreen khulega
+	var coin_btn := Button.new()
+	coin_btn.flat = true
+	coin_btn.focus_mode = Control.FOCUS_NONE
+	coin_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	coin_btn.position = Vector2(-6, 0)
+	coin_btn.size = Vector2(pill_w + 6, pill_h)
+	coin_btn.pressed.connect(func():
+		Analytics.track("coin_pill_click")
+		GameData.shop_return_scene = ""
+		GameData.shop_return_daily_date = ""
+		GameData.goto_scene("res://scenes/ShopScreen.tscn")
+	)
+	pill.add_child(coin_btn)
+	UiKit.add_press_bounce(coin_btn)
 
 func _add_title_animation(vw: float, y: float) -> bool:
 	if not ResourceLoader.exists(TITLE_SHEET):

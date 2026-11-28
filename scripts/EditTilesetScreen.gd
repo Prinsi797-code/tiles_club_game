@@ -46,8 +46,9 @@ func _build_ui():
 
 	card_refs.clear()
 	for ts in GameData.TILESETS:
+		if ts["id"] == "custom":
+			continue
 		list.add_child(_make_tileset_card(ts))
-
 	var spacer = Control.new()
 	spacer.custom_minimum_size = Vector2(0, 24)
 	list.add_child(spacer)

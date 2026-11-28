@@ -47,7 +47,8 @@ var avatar_icon: TextureRect
 var avatar_fallback_label: Label
 var stat_value_labels := {}
 var toast_label: Label
-
+var _leaving := false
+var ad_reserve := 0.0   # banner ke liye neeche chhodi gayi jagah
 var edit_overlay: Control = null
 var stats_card_bottom: float = 0.0
 
@@ -115,8 +116,35 @@ func _ready():
 	_fade_in()
 	_display_stats()
 	Analytics.screen("profile")
+	#AdManager.preload_interstitial()
+	if RemoteConfig.get_flag("common_show_banner"):
+		AdManager.show_banner("common")
 
 
+func _notification(what):
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if edit_overlay != null:
+			_close_edit_popup()
+		else:
+			_go_back()
+
+
+func _exit_tree() -> void:
+	AdManager.hide_banner("common")
+
+
+func _go_back() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	Analytics.track("profile_back")
+	AdManager.hide_banner("common")
+	GameData.goto_scene("res://scenes/MainMenu.tscn")
+	#AdManager.show_interstitial_common(func():
+		#if is_instance_valid(self):
+			#GameData.goto_scene("res://scenes/MainMenu.tscn")
+	#)
+	
 func _fade_in():
 	modulate.a = 0.0
 	var t = create_tween()
@@ -133,7 +161,6 @@ func _s(v: float) -> float:
 func _fs(v: float) -> int:
 	return maxi(8, int(round(v * u)))
 
-
 func _flat(bg: Color, radius: int, border: Color = Color(0, 0, 0, 0), bw: int = 0) -> StyleBoxFlat:
 	var sb = StyleBoxFlat.new()
 	sb.bg_color = bg
@@ -142,8 +169,6 @@ func _flat(bg: Color, radius: int, border: Color = Color(0, 0, 0, 0), bw: int = 
 		sb.set_border_width_all(bw)
 		sb.border_color = border
 	return sb
-
-
 func _tex_rect(path: String, keep_aspect := true) -> TextureRect:
 	var tr = TextureRect.new()
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -152,7 +177,6 @@ func _tex_rect(path: String, keep_aspect := true) -> TextureRect:
 	if ResourceLoader.exists(path):
 		tr.texture = load(path)
 	return tr
-
 
 func _make_label(text: String, font_size: int, color: Color, pos: Vector2, sz: Vector2) -> Label:
 	var l = Label.new()
@@ -165,7 +189,6 @@ func _make_label(text: String, font_size: int, color: Color, pos: Vector2, sz: V
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", color)
 	return l
-
 
 func _make_icon_button(path: String, fallback_text: String, pos: Vector2, sz: float) -> BaseButton:
 	if ResourceLoader.exists(path):
@@ -184,7 +207,6 @@ func _make_icon_button(path: String, fallback_text: String, pos: Vector2, sz: fl
 	b.size = Vector2(sz, sz)
 	return b
 
-
 func _get_locked_material() -> ShaderMaterial:
 	if _locked_material == null:
 		var sh = Shader.new()
@@ -192,7 +214,6 @@ func _get_locked_material() -> ShaderMaterial:
 		_locked_material = ShaderMaterial.new()
 		_locked_material.shader = sh
 	return _locked_material
-
 
 func _get_blur_material() -> ShaderMaterial:
 	if _blur_material == null:
@@ -202,10 +223,7 @@ func _get_blur_material() -> ShaderMaterial:
 		_blur_material.shader = sh
 	return _blur_material
 
-
 func _apply_font():
-	# One theme on the root = Baloo Bhai 2 Bold for every Label / Button /
-	# LineEdit on this screen (including the edit popup).
 	if ResourceLoader.exists(FONT_PATH):
 		var th = Theme.new()
 		th.default_font = load(FONT_PATH)
@@ -213,19 +231,7 @@ func _apply_font():
 
 
 func _add_background():
-	var bg_path = IMG_BG + "splash.png"
-	if ResourceLoader.exists(bg_path):
-		var bg = TextureRect.new()
-		bg.texture = load(bg_path)
-		bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(bg)
-		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		move_child(bg, 0)
-	else:
-		UiKit.add_screen_background(self, Color(0.2, 0.15, 0.5), "progress")
-
+	SkyScene.build(self, "splash", false)
 
 # ---------------------------------------------------------------
 # UI
@@ -235,23 +241,26 @@ func _build_ui():
 	_apply_font()
 	_add_background()
 
-	# ----- responsive metrics -----
-	# Phones: content uses the FULL width. Only wide screens (iPad /
-	# tablets, aspect closer to 3:4) are capped and centered.
 	cw = minf(size.x, size.y * MAX_CONTENT_ASPECT)
 	mx = (size.x - cw) / 2.0
 	u = clampf(minf(cw / BASE_W, size.y / BASE_H), 0.7, 2.4)
-	side = maxf(10.0, cw * 0.035)   # small side margin -> big card + tabs
+	side = maxf(10.0, cw * 0.035) 
+	ad_reserve = _s(90) if RemoteConfig.get_flag("common_show_banner") else 0.0
 	var top = UiKit.HEADER_TOP + _s(7)
 
 	# ---------- Header ----------
+		# ---------- Header ----------
 	var back_sz = _s(62)
 	var back_x = mx + side
 	# Plain backbutton.png only (UiKit.make_round_button adds the button.png ring).
-	var back_btn = _make_icon_button(IMG_BG + "backbutton.png", "<", Vector2(back_x, top), back_sz)
-	back_btn.pressed.connect(func():
-		Analytics.track("profile_back")
-		GameData.goto_scene("res://scenes/MainMenu.tscn"))
+	# Phone: pehle jaisa. iPad (content column centered): Shop jaisa, screen ke left edge par.
+	var back_pos = Vector2(back_x, top)
+	var back_draw_sz = back_sz
+	if mx > 0.0:
+		back_pos = Vector2(20.0, UiKit.HEADER_TOP)
+		back_draw_sz = 96.0
+	var back_btn = _make_icon_button(IMG_BG + "backbutton.png", "<", back_pos, back_draw_sz)
+	back_btn.pressed.connect(_go_back)
 	add_child(back_btn)
 
 	# Avatar: plain portrait art (no round.png frame, no crown badge).
@@ -396,7 +405,7 @@ func _build_ui():
 
 	# ---------- White rounded plate (AWARDS / COLLECTION only) ----------
 	content_y = tabs_top + bar.size.y + _s(14)
-	var bottom_gap = _s(24)
+	var bottom_gap = _s(24) + ad_reserve
 
 	scrim = Panel.new()
 	scrim.position = Vector2(mx + side, content_y)
@@ -428,15 +437,14 @@ func _switch_tab(tab: String):
 	if scrim != null:
 		scrim.add_theme_stylebox_override("panel", scrim_empty_style if is_stats else scrim_card_style)
 	# STATS leaves room for the EDIT button underneath.
-	var reserve = _s(110) if is_stats else _s(24)
+		# Stats: card apni height khud decide karta hai. Awards/Collection: white plate
+	# ke andar hi rehna chahiye, isliye banner ki jagah chhodkar.
+	var reserve = _s(24) + ad_reserve
 	content_holder.size.y = maxf(0.0, size.y - content_y - reserve)
-	# AWARDS: year stepper lives ABOVE the white plate (on the sky), so
-	# the plate starts lower on that tab.
 	if scrim != null:
 		var plate_top = content_y + (_stepper_area() if tab == "awards" else 0.0)
 		scrim.position.y = plate_top
-		scrim.size.y = maxf(0.0, size.y - plate_top - _s(24))
-
+		scrim.size.y = maxf(0.0, size.y - plate_top - _s(24) - ad_reserve)
 	if has_node("EditBtn"):
 		get_node("EditBtn").visible = is_stats
 	match tab:
@@ -492,8 +500,14 @@ func _build_stats_tab():
 	var card_w = cw - side * 2.0
 	var inner_w = card_w - pad * 2.0
 	var banner_h = inner_w * (512.0 / 2012.0)   # startover.png aspect
-	var card_h = pad + banner_h + _s(10) + row_h * 5.0 + gap * 4.0 + pad
 
+	# Edit button + banner ad ke liye jagah chhodkar, bachi hui height me card fit karo.
+	var edit_h = minf(_s(230), cw * 0.6) * (512.0 / 1792.0)
+	var avail_h = size.y - content_y - edit_h - _s(22) - _s(16) - ad_reserve
+	var fixed_h = pad * 2.0 + banner_h + _s(10) + gap * 4.0
+	row_h = clampf((avail_h - fixed_h) / 5.0, _s(48), _s(70))
+
+	var card_h = pad + banner_h + _s(10) + row_h * 5.0 + gap * 4.0 + pad
 	var card = Panel.new()
 	card.position = Vector2(side, 0)
 	card.size = Vector2(card_w, card_h)
@@ -628,7 +642,7 @@ func _build_awards_tab():
 	# Which months are complete comes from the locally saved daily dates.
 	GameData.refresh_awards_local(awards_year)
 
-	var scroll = UiKit.make_centered_scroll(Vector2(0, grid_top), Vector2(cw, maxf(0.0, content_holder.size.y - grid_top - _s(14))))
+	var scroll = UiKit.make_centered_scroll(Vector2(0, grid_top), Vector2(cw, maxf(0.0, content_holder.size.y - grid_top - _s(18))))
 	content_holder.add_child(scroll)
 	var center: CenterContainer = scroll.get_child(0)
 
@@ -723,7 +737,7 @@ func _make_award_cell(month: int, cell_w: float) -> Control:
 func _build_collection_tab():
 	var plate_w = cw - side * 2.0
 	var grid_top = _s(14)
-	var scroll = UiKit.make_centered_scroll(Vector2(0, grid_top), Vector2(cw, maxf(0.0, content_holder.size.y - grid_top - _s(14))))
+	var scroll = UiKit.make_centered_scroll(Vector2(0, grid_top), Vector2(cw, maxf(0.0, content_holder.size.y - grid_top - _s(18))))
 	content_holder.add_child(scroll)
 	var center: CenterContainer = scroll.get_child(0)
 
@@ -884,23 +898,17 @@ func _display_stats():
 		toast_label.modulate.a = 0.0
 		add_child(toast_label)
 
-
-# Edit button sits just under the stats card, but never lower than the
-# bottom safe margin (so it also fits short phones).
 func _place_edit_button():
 	if not has_node("EditBtn"):
 		return
 	var btn: Control = get_node("EditBtn")
 	var btn_w = minf(_s(230), cw * 0.6)
-	var btn_h = btn_w * (512.0 / 1792.0)   # level.png aspect
+	var btn_h = btn_w * (512.0 / 1792.0)
 	btn.size = Vector2(btn_w, btn_h)
-	var y_under_card = content_y + stats_card_bottom + _s(22)
-	var y_bottom = size.y - btn_h - _s(24)
+	var y_under_card = content_y + stats_card_bottom + _s(14)
+	var y_bottom = size.y - btn_h - _s(24) - ad_reserve
 	btn.position = Vector2((size.x - btn_w) / 2.0, minf(y_under_card, y_bottom))
 
-
-# A button whose whole look comes from one pre-rendered image
-# (used by the CONFIRM button in the edit popup).
 func _make_image_button(node_name: String, image_path: String, fallback_text: String, fallback_icon_path: String = "") -> BaseButton:
 	if ResourceLoader.exists(image_path):
 		var btn = TextureButton.new()
@@ -926,7 +934,6 @@ func _make_image_button(node_name: String, image_path: String, fallback_text: St
 		btn.add_theme_constant_override("icon_max_width", 22)
 	return btn
 
-
 func _update_avatar():
 	var pid = _effective_portrait()
 	if pid != "":
@@ -935,14 +942,11 @@ func _update_avatar():
 		avatar_fallback_label.visible = false
 		return
 
-	# Koi avatar mila hi nahi -> purana letter fallback
 	var fallback_letter = GameData.nickname.substr(0, 1).to_upper() if GameData.nickname != "" else "?"
 	avatar_icon.visible = false
 	avatar_fallback_label.visible = true
 	avatar_fallback_label.text = fallback_letter
 
-
-# Player ka chuna hua avatar; na ho (ya invalid ho) to list ka pehla ready avatar.
 func _effective_portrait() -> String:
 	var pid = str(GameData.portrait)
 	if GameData.is_portrait_ready(pid) and ResourceLoader.exists(GameData.get_portrait_image_path(pid)):

@@ -595,7 +595,6 @@ static func make_sliced_card(tex_path: String, top_frac: float, bottom_frac: flo
 	_add_slice(holder, tex, Rect2(0, th - bot_px, tw, bot_px), Vector2(0, card_h - bot_h), Vector2(card_w, bot_h))
 	return holder
 
-
 static func _add_slice(parent: Control, tex: Texture2D, region: Rect2, pos: Vector2, sz: Vector2) -> void:
 	var at = AtlasTexture.new()
 	at.atlas = tex
@@ -610,14 +609,6 @@ static func _add_slice(parent: Control, tex: Texture2D, region: Rect2, pos: Vect
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(r)
 
-
-# ---------------------------------------------------------------
-# Popup font (Baloo Bhai 2 Bold)
-# ---------------------------------------------------------------
-# One shared loader for SettingsPopup + TilesPopup so both popups always
-# use the same font. It tries the usual paths first and, if the font file
-# was put in a different folder, searches res:// for BalooBhai2-Bold.ttf so
-# the text never silently falls back to the default font.
 const POPUP_FONT_PATHS := [
 	"res://fonts/Baloo_Bhai_2/static/BalooBhai2-Bold.ttf",
 	"res://fonts/BalooBhai2-Bold.ttf",
@@ -626,7 +617,6 @@ const POPUP_FONT_PATHS := [
 	"res://assets/fonts/BalooBhai2-Bold.ttf",
 ]
 static var _popup_font: Font = null
-
 
 static func get_popup_font() -> Font:
 	if _popup_font != null:
@@ -641,7 +631,6 @@ static func get_popup_font() -> Font:
 		return _popup_font
 	push_warning("UiKit: BalooBhai2-Bold.ttf not found - using fallback font")
 	return ThemeDB.fallback_font
-
 
 static func _find_font_file(dir_path: String, depth: int) -> String:
 	if depth > 6:
@@ -659,21 +648,14 @@ static func _find_font_file(dir_path: String, depth: int) -> String:
 			return r
 	return ""
 
-
-# ---------------------------------------------------------------
-# Shared popup metrics (SettingsPopup + TilesPopup use the SAME card
-# width and the SAME close (X) button size/position).
-# ---------------------------------------------------------------
 const POPUP_WIDTH_FRAC := 0.94    # card width as a fraction of screen width
 const POPUP_SHRINK := 0.94       # card art is this much narrower; contents keep their size
 const POPUP_MAX_W := 760.0        # cap for tablets
 const POPUP_CLOSE_REF := 64.0     # X size in reference px (scaled by u)
 const POPUP_CLOSE_OUT := 0.30     # fraction of the X that hangs OUTSIDE the card edge
 
-
 static func popup_card_width(vp: Vector2) -> float:
 	return minf(vp.x * POPUP_WIDTH_FRAC, POPUP_MAX_W)
-
 
 # `drop` = how far (in ref px) the X sits above the bottom of the banner.
 static func add_popup_close(card: Control, card_w: float, top_h: float, u: float,

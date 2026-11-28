@@ -1,6 +1,6 @@
 extends Control
 
-const NEXT_SCENE := "res://scenes/PlayScreen.tscn"
+const NEXT_SCENE := "res://scenes/MainMenu.tscn"
 const LOAD_SECONDS := 3.0   # how long the bar takes to fill (bigger = slower)
 const BAR_W_FRAC := 0.84    # bar width as a fraction of the screen width
 const BAR_H := 40.0

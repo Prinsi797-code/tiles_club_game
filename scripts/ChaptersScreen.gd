@@ -32,18 +32,39 @@ const BOTTOM_EXTRA = 0.15       # extra space under the tiles (x tile size) so t
 var _box := 72.0                # current tile size (set in _build_ui)
 var _gap := 8.0                 # gap between tiles (set in _build_ui)
 const IMG_UNLOCKED = "res://images/backgrounds/bg.png"      # green box
-const IMG_OPENED = "res://images/backgrounds/unlock.png"    # green open-lock box (reached levels)
-const PAGE_BG = "res://images/backgrounds/step.png"         # background of this whole page
+const IMG_OPENED = "res://images/backgrounds/unlock.png"       # background of this whole page
 const IMG_LOCKED = "res://images/backgrounds/lock.png"      # grey lock box
 const BACK_IMG = "res://images/backgrounds/backbutton.png"  # header back button image
-
-
+var _leaving := false
+var ad_reserve := 0.0   # banner ke liye neeche chhodi gayi jagah
 func _ready():
 	_build_ui()
 	_fade_in()
-	Analytics.screen("worlds") 
+	Analytics.screen("worlds")
+	#AdManager.preload_interstitial()
+	if RemoteConfig.get_flag("common_show_banner"):
+		AdManager.show_banner("common")
+
+func _notification(what):
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_go_back()
+
+func _exit_tree() -> void:
+	AdManager.hide_banner("common")
 
 
+func _go_back() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	Analytics.track("worlds_back")
+	AdManager.hide_banner("common")
+	GameData.goto_scene("res://scenes/MainMenu.tscn")
+	#AdManager.show_interstitial_common(func():
+		#if is_instance_valid(self):
+			#GameData.goto_scene("res://scenes/MainMenu.tscn")
+	#)
+	
 func _fade_in():
 	modulate.a = 0.0
 	var t = create_tween()
@@ -52,11 +73,7 @@ func _fade_in():
 
 func _build_ui():
 	set_anchors_preset(Control.PRESET_FULL_RECT)
-	if ResourceLoader.exists(PAGE_BG):
-		SplashArt.add_background(self, PAGE_BG)
-	else:
-		UiKit.add_screen_background(self, Color(0.1, 0.55, 0.85), "progress")
-
+	SkyScene.build(self, "splash", false)
 	var vw = size.x
 	var vh = size.y
 
@@ -73,9 +90,7 @@ func _build_ui():
 	# tiny press feedback (darker while pressed)
 	back_btn.button_down.connect(func(): back_btn.modulate = Color(0.8, 0.8, 0.8))
 	back_btn.button_up.connect(func(): back_btn.modulate = Color(1, 1, 1))
-	back_btn.pressed.connect(func():
-		Analytics.track("worlds_back")
-		GameData.goto_scene("res://scenes/MainMenu.tscn"))
+	back_btn.pressed.connect(_go_back)
 	add_child(back_btn)
 
 	var title = Label.new()
@@ -90,8 +105,9 @@ func _build_ui():
 	add_child(title)
 
 	# ---------- Scrollable world list ----------
+	ad_reserve = 70.0 if RemoteConfig.get_flag("common_show_banner") else 0.0
 	var scroll_top = UiKit.HEADER_TOP + 116
-	var scroll = UiKit.make_centered_scroll(Vector2(0, scroll_top), Vector2(vw, vh - scroll_top))
+	var scroll = UiKit.make_centered_scroll(Vector2(0, scroll_top), Vector2(vw, vh - scroll_top - ad_reserve))
 	add_child(scroll)
 	var center: CenterContainer = scroll.get_child(0)
 

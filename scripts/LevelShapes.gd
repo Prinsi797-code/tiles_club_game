@@ -8,8 +8,11 @@ extends RefCounted
 # HOW SHAPES WORK
 # ---------------
 # ODD levels  -> one of the hand-drawn 11x11 picture masks (heart, chair,
-#                house, crown, butterfly, ...). From the 2nd time a picture
-#                comes round it gets its own rotated/flipped/notched variant.
+#                house, crown, butterfly, ...) OR (level 16+) one of the
+#                IMAGE shapes from res://images/shapes/shap1.png ... shapN.png.
+#                From the 2nd time a hand-drawn picture comes round it gets
+#                its own rotated/flipped/notched variant (image shapes
+#                always stay upright).
 # EVEN levels -> a "gen_<level>" shape built from a PATTERN FAMILY (rings,
 #                crosses, diamonds with holes, corner blocks, stripes,
 #                chevrons, bow-ties, X, frames, triangles, dot grids ...).
@@ -19,6 +22,8 @@ extends RefCounted
 #
 # To ADD a new hand-drawn shape: draw another 11x11 entry in MASK_SHAPES
 # (rows exactly 11 chars, "#" = tile, "." = empty) and add its id to SHAPES.
+# To ADD a new image shape: just drop shapN.png (transparent background)
+# into res://images/shapes/ - it is picked up automatically.
 # To ADD a new generated family: add a branch in _pattern_cell() and raise
 # PATTERN_FAMILIES.
 #
@@ -318,6 +323,81 @@ const SHAPES := [
 	"flower"
 ]
 
+# --- IMAGE SHAPES (res://images/shapes/shap1.png, shap2.png, ...) ---
+# Jitni images folder me daaloge (shap1..shapN) utni apne aap level 16+ ke
+# pool me aa jayengi. Naya image add karne par kuch aur change nahi karna.
+# Image: transparent background + solid (black) silhouette.
+const IMG_SHAPE_DIR := "res://images/shapes/"
+const IMG_SHAPE_PREFIX := "shap"
+const IMG_SHAPE_MAX := 200            # itne number tak dhoondega (gap aaye to skip)
+const IMAGE_ALPHA_MIN := 0.45         # chhota = shape mota, bada = patla
+static var _image_ids_cache: Array = []
+static var _image_ids_ready := false
+static var _image_mask_cache: Dictionary = {}
+
+
+static func image_shape_ids() -> Array:
+	if _image_ids_ready:
+		return _image_ids_cache
+	_image_ids_ready = true
+	for i in range(1, IMG_SHAPE_MAX + 1):
+		if ResourceLoader.exists("%s%s%d.png" % [IMG_SHAPE_DIR, IMG_SHAPE_PREFIX, i]):
+			_image_ids_cache.append("%s%d" % [IMG_SHAPE_PREFIX, i])
+	return _image_ids_cache
+
+
+static func is_image_shape(shape_id: String) -> bool:
+	return shape_id.begins_with(IMG_SHAPE_PREFIX) and shape_id.substr(IMG_SHAPE_PREFIX.length()).is_valid_int()
+
+
+# Hand-drawn shapes + all image shapes (used from level 16 up).
+static func all_shapes() -> Array:
+	return SHAPES + image_shape_ids()
+
+
+static func _image_mask(shape_id: String, size: int) -> PackedByteArray:
+	var key = "%s|%d" % [shape_id, size]
+	if _image_mask_cache.has(key):
+		return _image_mask_cache[key]
+	var mask = PackedByteArray()
+	mask.resize(size * size)
+	var path = "%s%s.png" % [IMG_SHAPE_DIR, shape_id]
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	var ok = false
+	if tex != null:
+		var img: Image = tex.get_image()
+		if img != null:
+			if img.is_compressed():
+				img.decompress()
+			img.convert(Image.FORMAT_RGBA8)
+			var used = img.get_used_rect()       # faltu transparent border hatao
+			if used.size.x > 0 and used.size.y > 0:
+				img = img.get_region(used)
+				var w = img.get_width()
+				var h = img.get_height()
+				var side = maxi(w, h)            # square me center, shape na bigde
+				var sq = Image.create(side, side, false, Image.FORMAT_RGBA8)
+				sq.blit_rect(img, Rect2i(0, 0, w, h), Vector2i((side - w) / 2, (side - h) / 2))
+				sq.resize(size, size, Image.INTERPOLATE_BILINEAR)
+				for row in range(size):
+					for col in range(size):
+						if sq.get_pixel(col, row).a >= IMAGE_ALPHA_MIN:
+							mask[row * size + col] = 1
+				mask = _remove_small_components(mask, size, 3)
+				mask = _largest_component(mask, size)
+				ok = mask.has(1)
+	if not ok:
+		# image na mile / khali nikle -> diamond
+		var center = (size - 1) / 2.0
+		for row in range(size):
+			for col in range(size):
+				mask[row * size + col] = 1 if (absf(col - center) + absf(row - center)) <= center else 0
+	_image_mask_cache[key] = mask
+	return mask
+
+
 const DIFFICULTY_TABLE := {
 	"easy":   {"min_tiles": 36,  "max_tiles": 60,  "min_layers": 3, "max_layers": 4},
 	"medium": {"min_tiles": 63,  "max_tiles": 99,  "min_layers": 4, "max_layers": 5},
@@ -400,7 +480,7 @@ static func target_layer_count(level: int) -> int:
 # draw with (i.e. a small grid). The fiddly ones - flower, butterfly,
 # letter_x, ring, crown, tree, boat, chair - need more tiles before
 # they look like anything, so Easy levels (1-15) only pull from this
-# list and everything from level 16 up can use all of SHAPES.
+# list and everything from level 16 up can use all_shapes().
 const SIMPLE_SHAPES := [
 	"square", "rectangle", "box", "diamond", "circle", "cross",
 	"triangle", "arrow", "hourglass", "house", "star", "heart",
@@ -409,7 +489,7 @@ const SIMPLE_SHAPES := [
 
 # --- which shape does a level get ------------------------------------
 # Deterministic (same level -> same shape every time it's opened), but
-# built as a shuffled PERMUTATION of SHAPES per cycle instead of a
+# built as a shuffled PERMUTATION of the pool per cycle instead of a
 # plain hash. That guarantees levels 1..N use N different shapes, then
 # N+1..2N use those same N shapes in a fresh order, and the boundary
 # between two cycles never repeats a shape back-to-back.
@@ -429,14 +509,14 @@ static func shape_for_level(level: int) -> String:
 	var lvl = max(level, 1)
 	# EVEN levels get a generated pattern shape (see _pattern_cell) that is
 	# derived from the level number itself, so it is never stored anywhere.
-	# ODD levels get one of the hand-drawn picture shapes (heart,
-	# house, star, chair, ...) so recognisable silhouettes keep showing
+	# ODD levels get one of the picture shapes (heart, house, star, chair,
+	# image shapes ...) so recognisable silhouettes keep showing
 	# up too. Either way two levels in a row can never look alike.
 	if lvl % 2 == 0:
 		return "gen_%d" % lvl
 
 	var easy = difficulty_for_level(lvl) == "easy"
-	var pool = SIMPLE_SHAPES if easy else SHAPES
+	var pool = SIMPLE_SHAPES if easy else all_shapes()
 	var seed_offset = 0 if easy else 500
 	var base_index = ((lvl - 1) / 2) if easy else ((lvl - 15) / 2)
 	var n = pool.size()
@@ -455,6 +535,7 @@ static func shape_for_level(level: int) -> String:
 	# as drawn. From the 2nd time on, the level gets its OWN variant of
 	# that picture ("heart@1043": rotated/flipped + a few notches/bumps
 	# seeded by the level number) so no two levels ever share a silhouette.
+	# Image shapes are not in MASK_SHAPES, so they always stay upright.
 	if cycle > 0 and MASK_SHAPES.has(perm[idx]):
 		return "%s@%d" % [perm[idx], lvl]
 	return perm[idx]
@@ -744,6 +825,10 @@ static func _generated_mask(shape_id: String, size: int) -> PackedByteArray:
 static func shape_contains_base(shape_id: String, size: int, col: int, row: int) -> bool:
 	if size <= 0:
 		return false
+	# Image shapes (shap1, shap2, ...) are read from their PNG at the board's
+	# real grid size, no 11x11 rescaling.
+	if is_image_shape(shape_id):
+		return _image_mask(shape_id, size)[row * size + col] == 1
 	var mr = clampi(int(floor((float(row) + 0.5) * MASK_SIZE / float(size))), 0, MASK_SIZE - 1)
 	var mc = clampi(int(floor((float(col) + 0.5) * MASK_SIZE / float(size))), 0, MASK_SIZE - 1)
 	if shape_id.contains("@"):
@@ -1064,7 +1149,7 @@ static func layout_for_shape(shape_id: String, target_tiles: int, layer_count: i
 		"positions": built["positions"],
 	}
 
-static func deal_types(positions: Array, type_count: int, seed_val: int) -> Array:
+static func deal_types(positions: Array, type_count: int, seed_val: int, mix_window: int = 1) -> Array:
 	var n = positions.size()
 	var rng = RandomNumberGenerator.new()
 	rng.seed = seed_val
@@ -1099,23 +1184,62 @@ static func deal_types(positions: Array, type_count: int, seed_val: int) -> Arra
 	for i in range(n):
 		if cover_count[i] == 0:
 			free.append(i)
-	var result: Array = []
-	result.resize(n)
-	for i in range(n):
-		result[i] = 0
-	var step = 0
+
+	# PASS 1: sirf removal ORDER nikalo (kaunsi tile kab free hoke nikal sakti hai)
+	var order: Array = []
 	while not free.is_empty():
 		var pick = rng.randi_range(0, free.size() - 1)
 		var tile: int = free[pick]
 		free[pick] = free[free.size() - 1]
 		free.pop_back()
-		result[tile] = triple_types[min(step / 3, triple_types.size() - 1)]
-		step += 1
+		order.append(tile)
 		for j in below_of[tile]:
 			cover_count[j] -= 1
 			if cover_count[j] == 0:
 				free.append(j)
+
+	# PASS 2: us order me types bikhero
+	var result: Array = []
+	result.resize(n)
+	for i in range(n):
+		result[i] = 0
+
+	var w = clampi(mix_window, 1, 3)
+	var triples = triple_types.size()
+	var pos = 0
+	var g = 0
+	while g < triples:
+		var count = mini(w, triples - g)
+		var bag: Array = []
+		for k in range(count):
+			for _r in range(3):
+				bag.append(triple_types[g + k])
+		for i in range(bag.size() - 1, 0, -1):
+			var j2 = rng.randi_range(0, i)
+			var tmp2 = bag[i]
+			bag[i] = bag[j2]
+			bag[j2] = tmp2
+		for t in bag:
+			if pos < order.size():
+				result[order[pos]] = t
+				pos += 1
+		g += count
+
+	# agar n 3 ka multiple na ho to bachi tiles ko last type de do
+	var fallback = triple_types[triples - 1] if triples > 0 else 0
+	while pos < order.size():
+		result[order[pos]] = fallback
+		pos += 1
 	return result
 
+
+# Level ke hisaab se mixing: easy me kam, aage jaake zyada.
+static func mix_for_level(level: int) -> int:
+	if level <= 12:
+		return 1
+	elif level <= 30:
+		return 2
+	return 3
+	
 static func get_layout_for_level(level: int) -> Dictionary:
 	return layout_for_shape(shape_for_level(level), target_tile_count(level), target_layer_count(level), level * 104729 + 17)

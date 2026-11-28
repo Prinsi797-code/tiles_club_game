@@ -2,25 +2,6 @@ extends Control
 # Leaderboard screen - opened from the "RANK" button on the Main Menu.
 # Data comes from ApiClient.get_leaderboard() (type=month|all_time,
 # scope=world|region) exactly as before; only the look + layout changed.
-#
-# DESIGN (matches the reference screenshot)
-#  - full-screen background: images/backgrounds/splash.png (cover-fit)
-#  - wooden round back button (top-left), laurel crown + title + subtitle
-#  - one row of 4 pill tabs: This Month | All Time | <Country> | World
-#    (active = green tab.png pill, inactive = light pill)
-#  - rows: #1 uses the gold card art (first.png), others a light card;
-#    ranks 1-3 get medal art (one1/second/thord), 4+ get the round
-#    "normal.png" badge with the number on it.
-#
-# RESPONSIVE (phones, tablets, iPad, portrait + landscape)
-#  - No hard-coded pixel positions. Everything is built from containers and
-#    one scale factor (ui_scale) computed from the real viewport size.
-#  - Content column is centered with a max width, so iPad doesn't stretch.
-#  - Notch / home-indicator safe-area insets are respected on mobile.
-#  - If the window size changes (rotation, split-screen) the UI rebuilds.
-#
-# FONT: Baloo Bhai 2 Bold is applied through a Theme on this root node, so
-# every Label/Button in the screen (and the popup) inherits it.
 
 # ---------------------------------------------------------------
 # Asset paths
@@ -45,7 +26,7 @@ const MEDAL_PATHS := {
 	2: "res://images/leaderboards/second.png",
 	3: "res://images/leaderboards/thord.png",
 }
-
+var _net: NoInternetWatcher
 # Layout design basis: a 390-wide phone with 16px side padding.
 const DESIGN_W := 358.0
 const MAX_CONTENT_W := 680.0
@@ -62,6 +43,8 @@ var scope_btns: Dictionary = {}  # "world"/"region"   -> Button
 var list_container: VBoxContainer
 var request_seq := 0  # guards against a slow, stale response overwriting a newer tab's list
 
+var banner_box: Control
+var _leaving := false
 # While the list on screen is a saved copy (or nothing loaded), this
 # repeating timer keeps asking for fresh data; it stops the moment fresh
 # data arrives.
@@ -124,22 +107,36 @@ func _ready():
 	resized.connect(_on_resized)
 	_fade_in()
 	_reload()
+	_net = NoInternetWatcher.attach(self, func(): _reload())
+	#AdManager.preload_interstitial()
 
 
 func _notification(what):
-	# Android hardware / gesture back.
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if player_popup != null and is_instance_valid(player_popup):
 			_close_player_popup()
 		else:
-			GameData.goto_scene("res://scenes/MainMenu.tscn")
+			_go_back()
+	elif what == NOTIFICATION_PREDELETE:
+		pass
 
+func _exit_tree() -> void:
+	AdManager.hide_banner("common")
 
+func _go_back() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	AdManager.hide_banner("common")
+	GameData.goto_scene("res://scenes/MainMenu.tscn")
+	#AdManager.show_interstitial_common(func():
+		#if is_instance_valid(self):
+			#GameData.goto_scene("res://scenes/MainMenu.tscn")
+	#)
 func _fade_in():
 	modulate.a = 0.0
 	var t = create_tween()
 	t.tween_property(self, "modulate:a", 1.0, 0.25)
-
 
 func _apply_font():
 	var path := FONT_PATH
@@ -155,22 +152,7 @@ func _apply_font():
 
 
 func _build_background():
-	var fallback = ColorRect.new()
-	fallback.color = Color(0.2, 0.55, 0.85)
-	fallback.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(fallback)
-
-	bg_rect = TextureRect.new()
-	bg_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	# expand_mode first, texture second (see note further down).
-	bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	# COVER = fill the whole screen, crop the overflow, never distort.
-	bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	bg_rect.texture = _tex(BG_PATH)
-	bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg_rect)
-
+	SkyScene.build(self, "splash", false)
 
 # ---------------------------------------------------------------
 # Responsive helpers
@@ -181,7 +163,6 @@ func _on_resized():
 	_rebuild_queued = true
 	_do_rebuild.call_deferred()
 
-
 func _do_rebuild():
 	_rebuild_queued = false
 	if size.x <= 0 or size.y <= 0 or size == built_size:
@@ -189,7 +170,6 @@ func _do_rebuild():
 	_build_ui()
 	if not last_loaded:
 		_show_loading()
-
 
 # Safe-area insets (notch, rounded corners, home indicator) converted
 # from physical screen pixels into this control's coordinate space.
@@ -254,12 +234,38 @@ func _build_ui():
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var side_px = int((view_size.x - content_w) / 2.0)
+	
+	var banner_h := _s(56)
+	var show_bn: bool = RemoteConfig.get_flag("common_show_banner")
+	var bottom_reserve := (banner_h + _s(6)) if show_bn else 0.0
+
 	margin.add_theme_constant_override("margin_left", side_px)
 	margin.add_theme_constant_override("margin_right", side_px)
 	margin.add_theme_constant_override("margin_top", int(maxf(inset_t, _s(24.0)) + _s(61)))
-	margin.add_theme_constant_override("margin_bottom", int(inset_b + _s(12)))
+	margin.add_theme_constant_override("margin_bottom", int(inset_b + _s(12) + bottom_reserve))
 	ui_root.add_child(margin)
 	ui_root.add_child(_build_back_button())
+
+	# Bottom ad container (native isi me attach hoga)
+	banner_box = Control.new()
+	banner_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_box.size = Vector2(content_w, banner_h)
+	banner_box.position = Vector2(side_px, view_size.y - banner_h - inset_b - _s(6))
+	ui_root.add_child(banner_box)
+	#banner_box.anchor_left = 0.0
+	#banner_box.anchor_right = 1.0
+	#banner_box.anchor_top = 1.0
+	#banner_box.anchor_bottom = 1.0
+	#banner_box.offset_left = side_px
+	#banner_box.offset_right = -side_px
+	#banner_box.offset_top = -(banner_h + inset_b)
+	#banner_box.offset_bottom = -inset_b
+	#ui_root.add_child(banner_box)
+	
+	#margin.add_theme_constant_override("margin_top", int(maxf(inset_t, _s(24.0)) + _s(61)))
+	#margin.add_theme_constant_override("margin_bottom", int(inset_b + _s(12)))
+	#ui_root.add_child(margin)
+	#ui_root.add_child(_build_back_button())
 
 	var col = VBoxContainer.new()
 	col.add_theme_constant_override("separation", _fs(24))
@@ -273,6 +279,7 @@ func _build_ui():
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER   # <-- scrollbar hide, touch scroll chalta rahega
 	col.add_child(scroll)
 
 	var list_margin = MarginContainer.new()
@@ -292,8 +299,21 @@ func _build_ui():
 
 	if last_loaded:
 		_populate()
+		
+	if show_bn:
+		_show_bottom_ad.call_deferred()
 
-
+func _show_bottom_ad() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not is_instance_valid(banner_box):
+		return
+	banner_box.size = Vector2(content_w, _s(64))
+	banner_box.position = Vector2(
+		(view_size.x - content_w) / 2.0,
+		view_size.y - banner_box.size.y - inset_b - _s(6))
+	AdManager.show_banner("common", banner_box)
+		
 func _build_header() -> Control:
 	var crown_w = _s(120)
 	var crown_h = crown_w * 512.0 / 1178.0
@@ -344,24 +364,13 @@ func _build_header() -> Control:
 
 # Back button lives on its own (not inside the column), pinned to the top-left
 # so it stays put while the crown / title / tabs sit lower.
+# Shop screen jaisa hi: screen ke left edge par, same size aur same top.
 func _build_back_button() -> Control:
-	var back_sz = maxf(_s(52), 44.0)   # never below a comfortable touch target
-	var back_btn = TextureButton.new()
-	back_btn.ignore_texture_size = true
-	back_btn.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-	back_btn.texture_normal = _tex(BACK_PATH)
-	back_btn.focus_mode = Control.FOCUS_NONE
-	back_btn.size = Vector2(back_sz, back_sz)
-	back_btn.position = Vector2(
-		(view_size.x - content_w) / 2.0,
-		maxf(inset_t, _s(24.0)) + _s(0))
-	back_btn.pivot_offset = Vector2(back_sz, back_sz) / 2.0
-	back_btn.button_down.connect(func(): back_btn.scale = Vector2(0.92, 0.92))
-	back_btn.button_up.connect(func(): back_btn.scale = Vector2.ONE)
-	back_btn.pressed.connect(func(): GameData.goto_scene("res://scenes/MainMenu.tscn"))
+	var back_btn = UiKit.make_image_button(
+		Vector2(20.0 + inset_l, UiKit.HEADER_TOP), 96.0, BACK_PATH, "<")
+	back_btn.pressed.connect(_go_back)
 	return back_btn
-
-
+	
 func _build_tabs() -> Control:
 	var gap = _s(6)
 	var tab_w = (content_w - gap * 3.0) / 4.0
@@ -528,6 +537,9 @@ func _note_label(txt: String, font_px: int = 16, strong: bool = false) -> Label:
 
 func _on_leaderboard_loaded(success: bool, data: Dictionary):
 	last_loaded = true
+	if not success and str(data.get("_error", "")).begins_with("network error"):
+		if _net != null:
+			_net.check_now()
 	last_success = success
 	last_data = data
 
@@ -625,12 +637,18 @@ func _make_row(row: Dictionary) -> Control:
 	panel.add_theme_stylebox_override("panel", sb)
 
 	# The whole card is tappable - opens the player detail popup.
-	var tap = Button.new()
-	tap.flat = true
-	tap.focus_mode = Control.FOCUS_NONE
-	tap.mouse_filter = Control.MOUSE_FILTER_PASS
-	tap.pressed.connect(func(): _on_row_tapped(row))
-	panel.add_child(tap)
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	var tap_state := {"down": false, "pos": Vector2.ZERO}   # Dictionary: lambda me change save rehta hai
+	panel.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+			if ev.pressed:
+				tap_state["down"] = true
+				tap_state["pos"] = ev.global_position
+			elif tap_state["down"]:
+				tap_state["down"] = false
+				if ev.global_position.distance_to(tap_state["pos"]) < _s(12.0):
+					_on_row_tapped(row)
+	)
 
 	var hbox = HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", _fs(8))

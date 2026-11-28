@@ -5,8 +5,15 @@ const ToggleSwitchScript := preload("res://scripts/ToggleSwitch.gd")
 
 const FONT_BOLD := "res://fonts/Baloo_Bhai_2/static/BalooBhai2-Bold.ttf"
 
-const POPUP_BG_IMG := "res://images/backgrounds/popup.png"   # 282x512
-
+const HEADER_IMG := "res://images/backgrounds/settinghead.png"   # 1128x376
+const HEADER_ASPECT := 376.0 / 1128.0
+const CARD_BG := Color("FBEBD1")
+const HEADER_W_FRAC := 0.80     # header width / card width
+const HEADER_UP_FRAC := 0.70     # header ka kitna hissa card ke UPAR nikla rahe
+const HEADER_X_OFFSET := 0.0     # + = right, - = left (header width ka fraction)
+const HEADER_LIFT := 0.0         # ref px, zyada = header aur upar
+const MAX_W_BY_H := 0.50       # card width <= screen height * 0.50 (iPad par chhota karta hai)
+const CLOSE_SIZE_FRAC := 0.14  # X ki size = card width * 0.10 (dono popups me same)
 const TOP_FRAC := 100.0 / 512.0
 const BOTTOM_FRAC := 30.0 / 512.0
 
@@ -35,6 +42,7 @@ const BADGE_BG := Color("FCF3E0")          # Google / Apple badge circle backgro
 const DELETE_COL := Color("E3131B")
 const ERROR_COL := Color(0.7, 0.2, 0.15)
 const OK_COL := Color(0.2, 0.5, 0.3)
+const BLAST_H := 120.0
 
 const ICON_ON := Color(1, 1, 1, 1)
 const ICON_OFF := Color(0.55, 0.55, 0.55, 0.8)
@@ -57,7 +65,10 @@ const PAD_BOTTOM := 40.0
 # X sits this many ref px above the banner bottom (same look as TilesPopup)
 const CLOSE_DROP := 75.0
 const SIDE_FRAC := 0.07   # left/right margin as a fraction of card width
-
+const PRIVACY_URL_ANDROID := "https://sites.google.com/view/tile-club-kivoxa-game/home"
+const PRIVACY_URL_IOS := "https://tileclubgames.blogspot.com/2026/10/privacy-policy.html"
+const PRIVACY_H := 44.0   # privacy link row ki height (ref px)
+const PRIVACY_COL := Color("3A8EE6")
 var card_w: float
 var card_h: float
 var top_h: float
@@ -106,6 +117,14 @@ func _queue_rebuild():
 	_rebuild_queued = true
 	_rebuild.call_deferred()
 
+func _privacy_url() -> String:
+	var is_ios := OS.get_name() == "iOS"
+	var key := "privacy_policy_ios" if is_ios else "privacy_policy_android"
+	var remote: String = RemoteConfig.get_id(key).strip_edges()
+	if remote.begins_with("http"):
+		return remote
+	return PRIVACY_URL_IOS if is_ios else PRIVACY_URL_ANDROID
+	
 func _rebuild():
 	_rebuild_queued = false
 	if not is_inside_tree():
@@ -124,18 +143,24 @@ func _close():
 
 func _compute_layout():
 	var vp = get_viewport_rect().size
-	var top_ref = UiKit.slice_metrics(POPUP_BG_IMG, TOP_FRAC, BOTTOM_FRAC, REF_W).x
-	account_h = _account_h_ref()
-	var h_ref = top_ref + PAD_TOP + ICON_BLOCK_H + GAP + ROW_H + GAP + account_h + STATUS_H + PAD_BOTTOM
 	var w = UiKit.popup_card_width(vp)
+	w = min(w, vp.y * MAX_W_BY_H)
+	var card_w_base = w   # height clamp se pehle ki width, dono popups me same rahegi
+	var header_h_ref = REF_W * HEADER_W_FRAC * HEADER_ASPECT
+	# card ke andar header ka neeche wala hissa
+	var top_ref = header_h_ref * (1.0 - HEADER_UP_FRAC) + 10.0
+	account_h = _account_h_ref()
+	var h_ref = top_ref + PAD_TOP + ICON_BLOCK_H + GAP + ROW_H + GAP + BLAST_H + GAP + account_h + STATUS_H + PRIVACY_H + PAD_BOTTOM
+	# header upar nikla hua hai, uski height bhi screen me fit honi chahiye
+	var total_ref = h_ref + header_h_ref * HEADER_UP_FRAC
 	var max_h = vp.y * 0.92
-	if h_ref * (w / REF_W) > max_h:
-		w = max_h * REF_W / h_ref
+	if total_ref * (w / REF_W) > max_h:
+		w = max_h * REF_W / total_ref
 	u = w / REF_W
-	card_w = w * UiKit.POPUP_SHRINK
-	top_h = UiKit.slice_metrics(POPUP_BG_IMG, TOP_FRAC, BOTTOM_FRAC, card_w).x
-	card_h = (h_ref - top_ref) * u + top_h
-	# Contents keep their ORIGINAL width; only the card art got narrower.
+	card_w = card_w_base * UiKit.POPUP_SHRINK
+	top_h = top_ref * u
+	card_h = h_ref * u
+	# Contents keep their ORIGINAL width; only the card got narrower.
 	usable_w = w * (1.0 - SIDE_FRAC * 2.0)
 	side = (card_w - usable_w) / 2.0
 
@@ -160,19 +185,43 @@ func _build_ui():
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 
-	_card = UiKit.make_sliced_card(POPUP_BG_IMG, TOP_FRAC, BOTTOM_FRAC, card_w, card_h)
-	_card.position = Vector2((vp.x - card_w) / 2.0, (vp.y - card_h) / 2.0)
-	_card.pivot_offset = Vector2(card_w / 2.0, card_h / 2.0)
-	dim.add_child(_card)
+	var header_w = card_w * HEADER_W_FRAC
+	var header_h = header_w * HEADER_ASPECT
+	var header_up = header_h * HEADER_UP_FRAC
+	var total_h = card_h + header_up
+
+	var card_panel = Panel.new()
+	card_panel.size = Vector2(card_w, card_h)
+	card_panel.position = Vector2((vp.x - card_w) / 2.0, (vp.y - total_h) / 2.0 + header_up)
+	card_panel.pivot_offset = Vector2(card_w / 2.0, card_h / 2.0)
+	var card_sb = StyleBoxFlat.new()
+	card_sb.bg_color = CARD_BG
+	card_sb.set_corner_radius_all(int(round(44.0 * u)))
+	card_sb.anti_aliasing = true
+	card_panel.add_theme_stylebox_override("panel", card_sb)
+	card_panel.clip_contents = false
+	dim.add_child(card_panel)
+	_card = card_panel
+
+	# Header image (card ke upar, beech me)
+		# Header image (card ke upar, beech me)
+	if ResourceLoader.exists(HEADER_IMG):
+		var header = TextureRect.new()
+		header.texture = load(HEADER_IMG)
+		header.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		header.stretch_mode = TextureRect.STRETCH_SCALE
+		header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		header.size = Vector2(header_w, header_h)
+		header.position = Vector2(
+			(card_w - header_w) / 2.0 + header_w * HEADER_X_OFFSET,
+			-header_up - HEADER_LIFT * u)
+		_card.add_child(header)
+
 	if _first_build:
 		_first_build = false
 		_card.scale = Vector2(0.85, 0.85)
 		var t2 = create_tween()
 		t2.tween_property(_card, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-
-	UiKit.add_popup_close(_card, card_w, top_h, u, CLOSE_DROP, func():
-		Analytics.track("settings_close")
-		_close())
 
 	var y0 = top_h + PAD_TOP * u
 	var slot_w = usable_w / 3.0
@@ -187,10 +236,29 @@ func _build_ui():
 	var row_y = y0 + ICON_BLOCK_H * u + GAP * u
 	_build_tileset_row(row_y)
 
-	# ---------- Row 3: Account ----------
-	var acc_y = row_y + ROW_H * u + GAP * u
-	_build_account_panel(acc_y)
+	# ---------- Row 3: New Blast ----------
+	var blast_y = row_y + (ROW_H + GAP) * u
+	_build_blast_row(blast_y)
 
+	# ---------- Row 4: Account ----------
+	var acc_y = blast_y + (BLAST_H + GAP) * u
+	_build_account_panel(acc_y)
+	
+	# Close (X) - LAST, taaki sabse upar aur tappable rahe
+	var x_sz = card_w * CLOSE_SIZE_FRAC
+	var x_btn = TextureButton.new()
+	if ResourceLoader.exists(CLOSE_IMG):
+		x_btn.texture_normal = load(CLOSE_IMG)
+	x_btn.ignore_texture_size = true
+	x_btn.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	x_btn.size = Vector2(x_sz, x_sz)
+	x_btn.position = Vector2(card_w - x_sz * 0.7, -x_sz * 0.45)
+	x_btn.focus_mode = Control.FOCUS_NONE
+	x_btn.pressed.connect(func():
+		Analytics.track("settings_close")
+		_close())
+	_card.add_child(x_btn)
+	UiKit.add_press_bounce(x_btn)
 
 func _label(text: String, px: float, color: Color, h_align := HORIZONTAL_ALIGNMENT_CENTER) -> Label:
 	var l = Label.new()
@@ -324,6 +392,43 @@ func _build_tileset_row(row_y: float) -> void:
 
 	row.pressed.connect(func(): TilesPopup.open(self))
 
+func _build_blast_row(row_y: float) -> void:
+	var w = usable_w
+	var h = BLAST_H * u
+
+	var row = Panel.new()
+	row.position = Vector2(side, row_y)
+	row.size = Vector2(w, h)
+	row.add_theme_stylebox_override("panel", _round_box(ROW_EDIT_BG, BORDER, 3.0, 34.0))
+	_card.add_child(row)
+
+	var pad = 24.0 * u
+	var sw_w = SWITCH_W * u
+	var sw_h = SWITCH_H * u
+	var text_w = w - pad * 2.0 - sw_w - 12.0 * u
+
+	var title = _label("New Blast", 31.0, INK, HORIZONTAL_ALIGNMENT_LEFT)
+	title.position = Vector2(pad, h * 0.5 - 40.0 * u)
+	title.size = Vector2(text_w, 40.0 * u)
+	row.add_child(title)
+
+	var sub = _label("Match 2 same tiles to blast them", 19.0, INK_SOFT, HORIZONTAL_ALIGNMENT_LEFT)
+	sub.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.position = Vector2(pad, h * 0.5 + 2.0 * u)
+	sub.size = Vector2(text_w, 52.0 * u)
+	row.add_child(sub)
+
+	var sw = ToggleSwitchScript.new(GameData.blast_mode)
+	sw.position = Vector2(w - pad - sw_w, (h - sw_h) / 2.0)
+	sw.size = Vector2(sw_w, sw_h)
+	row.add_child(sw)
+	sw.toggled.connect(func(is_on: bool):
+		GameData.blast_mode = is_on
+		GameData.save_game()
+		Analytics.track("setting_toggle", {"setting": "new_blast", "value": is_on})
+	)
+	
 func _build_account_panel(top: float) -> void:
 	account_box = Control.new()
 	account_box.position = Vector2(side, top)
@@ -336,9 +441,34 @@ func _build_account_panel(top: float) -> void:
 	status_lbl.size = Vector2(usable_w, STATUS_H * u)
 	_card.add_child(status_lbl)
 
+	_build_privacy_link(top + (account_h + STATUS_H) * u)
+
 	_refresh_account()
 
+func _build_privacy_link(y: float) -> void:
+	var fsize = maxi(8, int(round(20.0 * u)))
 
+	var rt = RichTextLabel.new()
+	rt.bbcode_enabled = true
+	rt.fit_content = false
+	rt.scroll_active = false
+	rt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rt.mouse_filter = Control.MOUSE_FILTER_STOP
+	rt.add_theme_font_override("normal_font", _font)
+	rt.add_theme_font_size_override("normal_font_size", fsize)
+	rt.add_theme_color_override("default_color", INK_SOFT)
+
+	var hex = PRIVACY_COL.to_html(false)
+	rt.text = "[center]By continuing, you agree to our [color=#%s][url=privacy][u]Privacy Policy[/u][/url][/color][/center]" % hex
+
+	rt.position = Vector2(side, y + 4.0 * u)
+	rt.size = Vector2(usable_w, PRIVACY_H * u)
+	_card.add_child(rt)
+
+	rt.meta_clicked.connect(func(_meta):
+		Analytics.track("privacy_policy_click")
+		OS.shell_open(_privacy_url()))
+		
 func _refresh_account():
 	if account_box == null or not is_instance_valid(account_box):
 		return

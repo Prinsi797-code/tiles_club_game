@@ -11,8 +11,8 @@ to `identifierForVendor` if that singleton isn't present:
 
 ```gdscript
 if Engine.has_singleton("TCDeviceId"):
-    var plugin = Engine.get_singleton("TCDeviceId")
-    var keychain_id = plugin.get_device_id()
+	var plugin = Engine.get_singleton("TCDeviceId")
+	var keychain_id = plugin.get_device_id()
 ```
 
 ## What's done
